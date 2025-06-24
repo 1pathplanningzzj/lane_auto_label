@@ -1,0 +1,33 @@
+input_config:
+  OffsetY: 0.0
+  OriImgH: 720.0
+  OriImgW: 1280.0
+  ImgH: 256.0
+  ImgW: 576.0
+  ImgC: 3
+
+onnx_config:
+  onnx_path: "/home/cjs/trunk_ws/proj/visionmodelrelease/.cache/bevlaneconemodel/1.4.33/model/v1.4.33-0513-199_folded.onnx"
+
+colors:
+  - [255, 0, 0]
+  - [0, 255, 0]
+  - [0, 0, 255]
+
+post_process_config:
+  post_conf: -0.7
+  post_emb_margin: 6.0
+  post_min_cluster_size: 4.0
+  meter_per_pixel_x: 0.5
+  meter_per_pixel_y: 0.5
+  x_range: [10, 120]
+  y_range: [-12, 12]
+
+camera_config:
+  cam_json: "/home/cjs/trunk_ws/tools/model_tools/lane_auto_label/lane_auto_label/core/lane_infer/camera11_0_compressed.json"  # 初始化的相机参数，代码中根据实际相机参数进行替换更新
+
+virtual_camera_config:
+  use_virtual_camera: True
+  use_local_virtual_img: False
+  vc_path: "/home/cjs/trunk_ws/tools/model_tools/lane_auto_label/lane_auto_label/core/lane_infer/camera11_0_compressed.json"  # 一般不需要修改，除非更新整体virtual camera配置 从tk_lane_infer仓库获取
+  
