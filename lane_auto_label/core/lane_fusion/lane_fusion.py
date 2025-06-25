@@ -49,7 +49,7 @@ class LaneFusion:
         """
         self.accumulation_threshold = accumulation_threshold
         self.distance_threshold = distance_threshold
-        self.max_merge_distance = max_merge_distance
+        self.max_merge_distance = max_merge_distance  # not used 
         self.poly_order = poly_order
         self.segment_length = segment_length
         self.resample_step = resample_step
@@ -65,24 +65,24 @@ class LaneFusion:
         self.point_counter = 0            # 用于生成全局唯一点ID
         self.lane_counter = 0             # 用于生成全局唯一车道线ID
 
-    def filter_range(self, lane_lines: List[LaneLine]) -> List[LaneLine]:
+    def filter_range(self, lane_lines: List[LaneLine],
+                     x_min: float = 10,
+                     x_max: float = 20,
+                     y_min: float = -10,
+                     y_max: float = 10,
+                     z_min: float = -1,
+                     z_max: float = 1) -> List[LaneLine]:
         """过滤掉不在视野范围内的车道线"""
-        range_x_min = 10
-        range_x_max = 30
-        range_y_min = -10
-        range_y_max = 10
-        range_z_min = -1
-        range_z_max = 1
         for idx, lane_line in enumerate(lane_lines):
             pts = np.array(lane_line.get_pts()).T
             if pts.size == 0:
                 continue
             # 筛选在范围内的点 - 新增Z坐标范围
-            valid_mask = (pts[:, 0] > range_x_min) & (pts[:, 0] < range_x_max) & \
-                         (pts[:, 1] > range_y_min) & (pts[:, 1] < range_y_max) & \
-                         (pts[:, 2] > range_z_min) & (pts[:, 2] < range_z_max)
+            valid_mask = (pts[:, 0] > x_min) & (pts[:, 0] < x_max) & \
+                         (pts[:, 1] > y_min) & (pts[:, 1] < y_max) & \
+                         (pts[:, 2] > z_min) & (pts[:, 2] < z_max)
             valid_pts = pts[valid_mask]
-            lane_lines[idx].pts = [LinePt(x, y, z) for x, y, z in zip(valid_pts[:, 0], valid_pts[:, 1], valid_pts[:, 2])]
+            lane_lines[idx]._pts = [LinePt(x, y, z) for x, y, z in zip(valid_pts[:, 0], valid_pts[:, 1], valid_pts[:, 2])]
         return lane_lines
 
     def add_frame(self, lane_lines, pose):
@@ -123,6 +123,7 @@ class LaneFusion:
         for line in global_lines:
             pts = np.array(line.get_pts()).T
             if pts.size == 0:
+                print(2222)
                 continue
                 
             # 寻找所有匹配点
@@ -162,6 +163,7 @@ class LaneFusion:
         new_point_ids = []
         pts = np.array(tk_line.get_pts()).T
         if pts.size == 0:
+            print(1111)
             return
 
         for point in pts:
@@ -436,7 +438,6 @@ class LaneFusion:
         except Exception as e:
             print(f"Linear interpolation also failed: {e}, returning original points")
             return points
-
 
     def _parameterize_lane_xy(self, points: np.ndarray) -> np.ndarray:
         """
@@ -744,6 +745,7 @@ class LaneFusion:
 
         visualizer = LaneVisualizer()
 
+        video_writer = cv2.VideoWriter(os.path.join(scene_dir, "lane_res.mp4"), cv2.VideoWriter_fourcc(*"mp4v"), 10, (1280, 720))
         for img_file in img_files[::5]:  # 限制显示的帧数
             img = cv2.imread(img_file)
             img = calib_img3d.img_remap(img)
@@ -756,10 +758,44 @@ class LaneFusion:
             pose_img3d = pack_img3d_params(pose.data)
             # 转换到当前相机坐标系
             tmp_tk_lanes = [transform_laneline_points_to_local(pose_img3d, lane) for lane in tk_lanes]
+            # 过滤掉不在视野范围内的车道线
+            tmp_tk_lanes = self.filter_range(tmp_tk_lanes, x_min=-30, x_max=120, y_min=-10, y_max=10, z_min=-1, z_max=1)
 
+            for idx in range(len(tmp_tk_lanes)):
+                pts = np.array(tmp_tk_lanes[idx].get_pts()).T
+                pts = pts[pts[:, 0].argsort()]  # 按X坐标排序
+
+                # 跳过点数不足的情况
+                if len(pts) < 2:
+                    continue
+
+                # 提取X、Y、Z坐标
+                x = pts[:, 0]
+                y = pts[:, 1]
+                z = pts[:, 2]
+
+                # 3次多项式拟合（Y = f(X), Z = f(X)）
+                degree = 3
+                coeffs_y = np.polyfit(x, y, degree)
+                coeffs_z = np.polyfit(x, z, degree)
+
+                # 生成新的X坐标（2米间隔）
+                x_min, x_max = x.min(), x.max()
+                x_new = np.arange(x_min, x_max, 2.0)
+
+                # 计算拟合后的Y和Z值
+                y_new = np.polyval(coeffs_y, x_new)
+                z_new = np.polyval(coeffs_z, x_new)
+
+                # 生成插值点
+                interp_pts = [LinePt(x, y, z) for x, y, z in zip(x_new, y_new, z_new)]
+                tmp_tk_lanes[idx]._pts = interp_pts
+            
             lane_res = visualizer.visualize_tk_lanes_multiimg([img], tmp_tk_lanes, [calib_img3d])
             cv2.imshow("lane_res", lane_res)
             cv2.waitKey(0)
+            lane_res = cv2.resize(lane_res, (1280, 720))
+            video_writer.write(lane_res)
                 
 
 def arg_parser():
@@ -768,9 +804,9 @@ def arg_parser():
     parser.add_argument('--out_dir', type=str, required=True, help='Output directory for results')
     parser.add_argument('--optimize', action='store_true', help='Enable outlier filtering and parameterization')
     parser.add_argument('--vis', action='store_true', help='Visualize results')
-    parser.add_argument('--accumulate', type=int, default=5, help='Accumulation threshold')
-    parser.add_argument('--distance', type=float, default=0.1, help='Distance threshold for point matching')
-    parser.add_argument('--z_weight', type=float, default=0.1, help='Weight factor for Z coordinate in distance calculation')
+    parser.add_argument('--accumulate', type=int, default=10, help='Accumulation threshold')
+    parser.add_argument('--distance', type=float, default=0.3, help='Distance threshold for point matching')
+    parser.add_argument('--z_weight', type=float, default=1.0, help='Weight factor for Z coordinate in distance calculation')
     args = parser.parse_args()
     return args
 
@@ -810,7 +846,7 @@ def main():
     pose_db = PoseDB(pose_db_path)
     
     # 处理帧数限制
-    frame_step = 10
+    frame_step = 2
     
     print(f"Processing {len(lane_files)} frames with step {frame_step}...")
     
@@ -834,7 +870,13 @@ def main():
                 continue
             
             # 过滤范围内的车道线
-            frame_lanes = fusion.filter_range(frame_lanes)
+            frame_lanes = fusion.filter_range(frame_lanes,
+                                              x_min=10,
+                                              x_max=40,
+                                              y_min=-10,
+                                              y_max=10,
+                                              z_min=-1,
+                                              z_max=1)
             
             # 添加当前帧到融合器
             fusion.add_frame(frame_lanes, pose.data)
