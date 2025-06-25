@@ -13,6 +13,11 @@ python tools/dataset_converter/map_tools/lane_infer.py --config_path tools/datas
 
 ```
 
+2D推理
+```
+python lane_auto_label/core/lane_infer/condlanenet_infer.py
+```
+
 
 
 # deps
