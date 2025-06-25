@@ -24,10 +24,10 @@ post_process_config:
   y_range: [-12, 12]
 
 camera_config:
-  cam_json: "/home/cjs/trunk_ws/tools/model_tools/lane_auto_label/lane_auto_label/core/lane_infer/camera11_0_compressed.json"  # 初始化的相机参数，代码中根据实际相机参数进行替换更新
+  cam_json: "/home/cjs/trunk_ws/tools/model_tools/lane_auto_label/lane_auto_label/core/lane_infer/config/camera11_0_compressed.json"  # 初始化的相机参数，代码中根据实际相机参数进行替换更新
 
 virtual_camera_config:
   use_virtual_camera: True
   use_local_virtual_img: False
-  vc_path: "/home/cjs/trunk_ws/tools/model_tools/lane_auto_label/lane_auto_label/core/lane_infer/camera11_0_compressed.json"  # 一般不需要修改，除非更新整体virtual camera配置 从tk_lane_infer仓库获取
+  vc_path: "/home/cjs/trunk_ws/tools/model_tools/lane_auto_label/lane_auto_label/core/lane_infer/config/camera11_0_compressed.json"  # 一般不需要修改，除非更新整体virtual camera配置 从tk_lane_infer仓库获取
   
