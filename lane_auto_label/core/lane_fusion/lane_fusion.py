@@ -743,10 +743,13 @@ class LaneFusion:
         calib_file = os.path.join(scene_dir, "calibs/camera11_0_compressed.json")
         calib_img3d = IMG3D(json.load(open(calib_file, "r")))
 
+        pgt_dir = os.path.join(scene_dir, "trunk_label_ld_3d")
+        os.makedirs(pgt_dir, exist_ok=True)
+
         visualizer = LaneVisualizer()
 
         video_writer = cv2.VideoWriter(os.path.join(scene_dir, "lane_res.mp4"), cv2.VideoWriter_fourcc(*"mp4v"), 10, (1280, 720))
-        for img_file in img_files[::5]:  # 限制显示的帧数
+        for img_file in img_files:  # 限制显示的帧数
             img = cv2.imread(img_file)
             img = calib_img3d.img_remap(img)
             # 获取pose
@@ -759,8 +762,8 @@ class LaneFusion:
             # 转换到当前相机坐标系
             tmp_tk_lanes = [transform_laneline_points_to_local(pose_img3d, lane) for lane in tk_lanes]
             # 过滤掉不在视野范围内的车道线
-            tmp_tk_lanes = self.filter_range(tmp_tk_lanes, x_min=-30, x_max=120, y_min=-10, y_max=10, z_min=-1, z_max=1)
-
+            tmp_tk_lanes = self.filter_range(tmp_tk_lanes, x_min=-30, x_max=150, y_min=-10, y_max=10, z_min=-5, z_max=5)
+            tmp_tk_lanes_res = []
             for idx in range(len(tmp_tk_lanes)):
                 pts = np.array(tmp_tk_lanes[idx].get_pts()).T
                 pts = pts[pts[:, 0].argsort()]  # 按X坐标排序
@@ -789,13 +792,21 @@ class LaneFusion:
 
                 # 生成插值点
                 interp_pts = [LinePt(x, y, z) for x, y, z in zip(x_new, y_new, z_new)]
-                tmp_tk_lanes[idx]._pts = interp_pts
+                if len(interp_pts) > 0:
+                    tmp_tk_lanes[idx]._pts = interp_pts
+                    tmp_tk_lanes_res.append(tmp_tk_lanes[idx])
             
-            lane_res = visualizer.visualize_tk_lanes_multiimg([img], tmp_tk_lanes, [calib_img3d])
+            lane_res = visualizer.visualize_tk_lanes_multiimg([img], tmp_tk_lanes_res, [calib_img3d])
             cv2.imshow("lane_res", lane_res)
             cv2.waitKey(0)
             lane_res = cv2.resize(lane_res, (1280, 720))
             video_writer.write(lane_res)
+
+            # tmp save json 
+            pgt_type_path = os.path.join(pgt_dir, os.path.basename(img_file).replace(".jpg", ".json"))
+            res = [line.to_dict() for line in tmp_tk_lanes_res]
+            with open(pgt_type_path, "w") as f:
+                json.dump(res, f, indent=4)
                 
 
 def arg_parser():
@@ -875,8 +886,8 @@ def main():
                                               x_max=40,
                                               y_min=-10,
                                               y_max=10,
-                                              z_min=-1,
-                                              z_max=1)
+                                              z_min=-5,
+                                              z_max=5)
             
             # 添加当前帧到融合器
             fusion.add_frame(frame_lanes, pose.data)
