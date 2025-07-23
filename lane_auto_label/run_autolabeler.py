@@ -15,11 +15,11 @@ def arg_parser():
 def main():
     args = arg_parser()
     config_path = args.config_path
-    dataset_dir = args.dataset_dir
+    base_dataset_dir = args.dataset_dir
 
-    sub_dirs = sorted([one for one in os.listdir(dataset_dir) if os.path.isdir(os.path.join(dataset_dir, one))])
+    sub_dirs = sorted([one for one in os.listdir(base_dataset_dir) if os.path.isdir(os.path.join(base_dataset_dir, one))])
     for sub_dir in sub_dirs:
-        dataset_dir = os.path.join(dataset_dir, sub_dir)
+        dataset_dir = os.path.join(base_dataset_dir, sub_dir)
         # 检查数据集目录是否存在
         if not os.path.exists(dataset_dir):
             print(f"错误: 数据集目录不存在: {dataset_dir}")

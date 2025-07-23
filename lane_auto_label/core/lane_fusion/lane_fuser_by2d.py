@@ -5,7 +5,13 @@ import json
 import numpy as np
 import cv2
 from tqdm import tqdm
-from scipy.spatial import KDTree
+# 尝试导入GPU KDTree，如果失败则回退到CPU版本
+try:
+    from .gpu_kdtree_wrapper import KDTree
+    print("使用GPU加速的KDTree")
+except ImportError:
+    from scipy.spatial import KDTree
+    print("使用CPU版本的KDTree")
 from scipy.interpolate import splprep, splev
 from shapely.geometry import Polygon, LineString, Point
 from collections import defaultdict
@@ -135,7 +141,7 @@ class LaneFusion:
 
         # 为所有全局点构建KDTree加速最近邻搜索
         global_points_array = np.array([[p[0]*self.x_weight, p[1]*self.y_weight, p[2] * self.z_weight] for p in self.global_points.values()])
-        kdtree = KDTree(global_points_array)
+        kdtree = KDTree(global_points_array, use_gpu=True)
         
         # 计算当前检测点的范围边界
         bounds = self._calculate_search_bounds(global_lines, self.x_range, self.y_range, self.z_range)
@@ -201,7 +207,7 @@ class LaneFusion:
         existing_points = [self.global_points[pid] for pid in self.lines[lane_id]]
         # 创建带Z缩放的现有点用于距离计算
         weighted_points = [[p[0], p[1], p[2] * self.z_weight] for p in existing_points]
-        existing_tree = KDTree(weighted_points)
+        existing_tree = KDTree(weighted_points, use_gpu=True)
         
         # 遍历新点并尝试匹配
         pts = np.array(new_line.get_pts()).T
@@ -575,7 +581,7 @@ class LaneFusion:
         weighted_points = np.zeros_like(points)
         weighted_points[:, :2] = points[:, :2]
         weighted_points[:, 2] = points[:, 2] * self.z_weight
-        kdtree = KDTree(weighted_points)
+        kdtree = KDTree(weighted_points, use_gpu=True)
         
         # 查找可连接的端点
         connections = []
