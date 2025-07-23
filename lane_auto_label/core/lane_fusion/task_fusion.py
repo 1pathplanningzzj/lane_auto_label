@@ -88,7 +88,7 @@ class LaneFusionTask(task.Task):
             
             # 处理每帧数据
             processed_frames = 0
-            for i in tqdm(range(0, len(lane_files), frame_step), desc="Processing frames"):  # len(lane_files),
+            for i in tqdm(range(0, len(lane_files), frame_step), desc="Processing frames"):
                 lane_file = lane_files[i]
                 try:
                     with open(lane_file, "r") as f:
@@ -121,14 +121,17 @@ class LaneFusionTask(task.Task):
             
             # 可视化和保存结果
             if vis:
-                self.fuser.vis_static_map(optimized=False)
                 if optimize:
-                    self.fuser.vis_static_map(optimized=True)
-                    self.fuser.vis_static_map_on_img(scene_dir=scene_dir, optimized=True)
+                    lines, counts = self.fuser.optimize_map()
+                else:  
+                    # original map without optimization
+                    lines, counts = self.fuser.get_static_map()
+                self.fuser.vis_static_map(lines)
+                self.fuser.vis_static_map_on_img(lines, scene_dir=scene_dir)
             
             # 保存地图
             output_file = os.path.join(out_dir, "static_lane_map.json")
-            
+
             if optimize:
                 optimized_lines, point_counts = self.fuser.optimize_map()
                 map_data = {

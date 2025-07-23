@@ -5,13 +5,8 @@ import json
 import numpy as np
 import cv2
 from tqdm import tqdm
-# 尝试导入GPU KDTree，如果失败则回退到CPU版本
-try:
-    from .gpu_kdtree_wrapper import KDTree
-    print("使用GPU加速的KDTree")
-except ImportError:
-    from scipy.spatial import KDTree
-    print("使用CPU版本的KDTree")
+from scipy.spatial import KDTree
+
 from scipy.interpolate import splprep, splev
 from shapely.geometry import Polygon, LineString, Point
 from collections import defaultdict
@@ -141,7 +136,7 @@ class LaneFusion:
 
         # 为所有全局点构建KDTree加速最近邻搜索
         global_points_array = np.array([[p[0]*self.x_weight, p[1]*self.y_weight, p[2] * self.z_weight] for p in self.global_points.values()])
-        kdtree = KDTree(global_points_array, use_gpu=True)
+        kdtree = KDTree(global_points_array)
         
         # 计算当前检测点的范围边界
         bounds = self._calculate_search_bounds(global_lines, self.x_range, self.y_range, self.z_range)
@@ -207,7 +202,7 @@ class LaneFusion:
         existing_points = [self.global_points[pid] for pid in self.lines[lane_id]]
         # 创建带Z缩放的现有点用于距离计算
         weighted_points = [[p[0], p[1], p[2] * self.z_weight] for p in existing_points]
-        existing_tree = KDTree(weighted_points, use_gpu=True)
+        existing_tree = KDTree(weighted_points)
         
         # 遍历新点并尝试匹配
         pts = np.array(new_line.get_pts()).T
@@ -581,7 +576,7 @@ class LaneFusion:
         weighted_points = np.zeros_like(points)
         weighted_points[:, :2] = points[:, :2]
         weighted_points[:, 2] = points[:, 2] * self.z_weight
-        kdtree = KDTree(weighted_points, use_gpu=True)
+        kdtree = KDTree(weighted_points)
         
         # 查找可连接的端点
         connections = []
@@ -726,13 +721,9 @@ class LaneFusion:
         
         return dist, idx
 
-    def vis_static_map(self, optimized=False):
+    def vis_static_map(self, lines):
         """可视化静态地图"""
-        if optimized:
-            lines, counts = self.optimize_map()
-        else:
-            lines, counts = self.get_static_map()
-        
+        print("lines", len(lines))
         # 创建3D图形
         fig = plt.figure(figsize=(12, 12))
         ax = fig.add_subplot(111, projection='3d')
@@ -753,7 +744,7 @@ class LaneFusion:
         ax.set_xlabel('X (m)')
         ax.set_ylabel('Y (m)')
         ax.set_zlabel('Z (m)')
-        ax.set_title('3D Lane Map' + (' (Optimized)' if optimized else ''))
+        ax.set_title('3D Lane Map')
         
         # 自动调整视角
         ax.view_init(elev=30, azim=45)
@@ -798,16 +789,10 @@ class LaneFusion:
         new_line.append(line[-1])  # 添加终点
         return np.array(new_line)
 
-    def vis_static_map_on_img(self, scene_dir, vis_window=False, optimized=False):
+    def vis_static_map_on_img(self, lines, scene_dir, vis_window=False):
         """可视化静态地图和pose - 在图像上显示投影"""
-        if optimized:
-            if self.connected_lines is None:
-                self.optimize_map()
-            lines = self.connected_lines
-            counts = self.optimized_counts
-        else:
-            lines, counts = self.get_static_map()
-        
+        import pdb; pdb.set_trace()
+
         # transform to tk lanes 
         tk_lanes = []
         for line in lines:

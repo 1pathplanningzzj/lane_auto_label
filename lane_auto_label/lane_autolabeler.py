@@ -170,7 +170,6 @@ class AutoLabeler:
                     # 车道线融合任务
                     scene_dir = dataset_dir
                     out_dir = os.path.join(dataset_dir, self.config['output']['base_dir'])
-                    
                     result = task_instance.execute(
                         scene_dir=scene_dir,
                         out_dir=out_dir,
