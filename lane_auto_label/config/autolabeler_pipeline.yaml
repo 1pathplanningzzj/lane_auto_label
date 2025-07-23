@@ -11,7 +11,7 @@ tasks:
   # 车道线推理任务
   lane_inference:
     name: "LaneDetectionTask"
-    enabled: false
+    enabled: true
     type: "lane_infer"
     params:
       model_path: "/home/cjs/trunk_ws/tools/model_tools/tk_lane_infer/tk_lane_infer/models/condalanenet_baseline.onnx"

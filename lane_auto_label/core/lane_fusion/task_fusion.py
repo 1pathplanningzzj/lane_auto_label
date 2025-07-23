@@ -48,6 +48,7 @@ class LaneFusionTask(task.Task):
 
     def execute(self, *args, **kwargs):
         """执行车道线融合任务"""
+        self.fuser.reset()
         try:
             # 从输入参数获取或使用初始化参数
             scene_dir = kwargs.get('scene_dir')

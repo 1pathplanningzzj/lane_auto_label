@@ -84,6 +84,13 @@ class LaneFusion:
         self.point_counter = 0            # 用于生成全局唯一点ID
         self.lane_counter = 0             # 用于生成全局唯一车道线ID
 
+    def reset(self):
+        self.global_points = {}
+        self.lines = defaultdict(list)
+        self.observations = []
+        self.point_counter = 0
+        self.lane_counter = 0
+
     def filter_range(self, lane_lines: List[LaneLine],
                      x_min: float = 10,
                      x_max: float = 20,
