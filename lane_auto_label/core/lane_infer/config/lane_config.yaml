@@ -7,7 +7,7 @@ input_config:
   ImgC: 3
 
 onnx_config:
-  onnx_path: "/home/cjs/trunk_ws/proj/visionmodelrelease/.cache/bevlaneconemodel/1.4.33/model/v1.4.33-0513-199_folded.onnx"
+  onnx_path: "/home/cjs/trunk_ws/proj/visionmodelrelease/.cache/bevlaneconemodel/1.5.5/model/v1.5.5_ep009.onnx"
 
 colors:
   - [255, 0, 0]

@@ -1,0 +1,64 @@
+name: "autolabeler_pipeline_v1"
+description: "车道线自动标注管道配置"
+
+# 管道配置
+pipeline:
+  name: "lane_autolabeler_pipeline"
+  version: "1.0"
+  
+# 任务配置
+tasks:
+  # 车道线推理任务
+  lane_inference:
+    name: "LaneDetectionTask"
+    enabled: false
+    type: "lane_infer"
+    params:
+      model_path: "/home/cjs/trunk_ws/tools/model_tools/tk_lane_infer/tk_lane_infer/models/condalanenet_baseline.onnx"
+      img_topic: "camera11_0_compressed"
+      output_dir: "lane_autolabel/lane_infer_2d"
+      vis_dir: "lane_autolabel/lane_infer_vis_2d"
+    
+  # 车道线融合任务
+  lane_fusion:
+    name: "LaneFusionTask"
+    enabled: true
+    type: "lane_fusion"
+    params:
+      optimize: true
+      vis: true
+      accumulate: 10
+      distance_threshold: 1.5
+      # weight for coordinate xyz while kdtree fusing
+      x_weight: 0.5
+      y_weight: 2.0
+      z_weight: 0.5
+      # roi cut for kdtree search
+      x_range: [-20, 50]
+      y_range: [-50, 50]
+      z_range: [-5, 5]
+      match_threshold: 0.2
+      min_match_points: 5
+
+      frame_step: 2
+      output_dir: "lane_autolabel/static_lane_map.json"
+
+# 数据配置
+data:
+  dataset_dir: ""  # 运行时指定
+  calib_dir: "calibs"
+  img_dir: "img"
+  reconstruction_dir: "reconstruction"
+
+# 输出配置
+output:
+  base_dir: "lane_autolabel"
+  save_visualization: true
+  save_json: true
+  save_static_map: true
+
+# 日志配置
+logging:
+  level: "INFO"
+  log_dir: "logs"
+  enable_file_logging: true 

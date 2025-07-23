@@ -6,7 +6,10 @@ from trunk_lane_devkit.data_type import LaneLine
 from img3d import IMG3D
 import json 
 import cv2
+import random
 from scipy.optimize import linear_sum_assignment
+from trunk_lane_devkit.visualizer import LaneVisualizer
+
 
 def distrance(line1, line2, type=""):
     """
@@ -18,7 +21,7 @@ def distrance(line1, line2, type=""):
 
 
 
-def merge_type(tk_lanes: List[LaneLine], img3d_inst:IMG3D, pgt_lanes: List[LaneLine], vis=False):
+def merge_type(tk_lanes: List[LaneLine], img3d_inst:IMG3D, pgt_lanes: List[LaneLine], vis=False, img=None):
     """
     tk_lanes: pgt 3d
     img3d_inst: img3d instance
@@ -43,36 +46,30 @@ def merge_type(tk_lanes: List[LaneLine], img3d_inst:IMG3D, pgt_lanes: List[LaneL
     # do matching 
     matches, cost_matrix = match_lane(lanes_pts2d, pgt_lanes_pts2d)
 
-    # Draw matched lanes on image
-    img = np.ones((720, 1280, 3), dtype=np.uint8)*255  # Fixed image dimensions
-    
     if vis:
-        # Draw pgt lanes in red
-        for lane in pgt_lanes_pts2d:
-            if len(lane) >= 2:  # Need at least 2 points to draw a line
-                for i in range(len(lane)-1):
-                    pt1 = tuple(lane[i][:2])
-                    pt2 = tuple(lane[i+1][:2]) 
-                    cv2.line(img, pt1, pt2, (0,0,255), 2)  # Red color
-            
-                    
-        # Draw projected 3D lanes in green
-        for lane in lanes_pts2d:
-            if len(lane) >= 2:
-                for i in range(len(lane)-1):
-                    pt1 = tuple(lane[i][:2])
-                    pt2 = tuple(lane[i+1][:2])
-                    cv2.line(img, pt1, pt2, (0,255,0), 2)  # Green color
-                    
+        if img is None:
+            img = np.ones((720, 1280, 3), dtype=np.uint8)*255  # Fixed image dimensions
+        
         # Draw correspondence info from matches
         for idx, (i, j) in enumerate(matches):
+            color = (random.randint(0, 255), random.randint(0, 255), random.randint(0, 255))
             # Draw text for projected 3D lane (green)
             if len(lanes_pts2d[i]) > 0:
                 pt = tuple(lanes_pts2d[i][0][:2])
                 cv2.putText(img, f"m-{idx}: 3D-{i} cost: {cost_matrix[i,j]:.2f}", pt, cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 128, 0), 2)
+                if len(lanes_pts2d[i]) >= 2:
+                    for idx in range(len(lanes_pts2d[i])-1):
+                        pt1 = tuple(lanes_pts2d[i][idx][:2])
+                        pt2 = tuple(lanes_pts2d[i][idx+1][:2])
+                        cv2.line(img, pt1, pt2, color, 3)  
             # Draw text for pgt 2D lane (red)
             if len(pgt_lanes_pts2d[j]) > 0:
                 pt = tuple(pgt_lanes_pts2d[j][0][:2])
+                if len(pgt_lanes_pts2d[j]) >= 2:  # Need at least 2 points to draw a line
+                    for idx in range(len(pgt_lanes_pts2d[j])-1):
+                        pt1 = tuple(pgt_lanes_pts2d[j][idx][:2])
+                        pt2 = tuple(pgt_lanes_pts2d[j][idx+1][:2]) 
+                        cv2.line(img, pt1, pt2, color, 1)  # Red color
                 cv2.putText(img, f"m-{idx}: 2D-{j} cost: {cost_matrix[i,j]:.2f}", pt, cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 128), 2)
 
         # Display the image
@@ -100,6 +97,8 @@ def dist(line1, line2):
     """
     计算两条线之间的距离
     """
+    if len(line1) <= 1 or len(line2) <= 1:
+        return 10000
     line1 = LineString(line1)
     line2 = LineString(line2)
     return line1.distance(line2)
@@ -148,16 +147,22 @@ def match_lane(lanes1, lanes2):
 
 if __name__ == "__main__":
     import os 
-    pgt3d_dir = "/mnt/disk2T/process/auto_label/TAD_front_lidar_2025-02-05-15-02-04_59_0to60.bag/trunk_label_ld_3d"
-    pgt2d_dir = "/mnt/disk2T/process/auto_label/TAD_front_lidar_2025-02-05-15-02-04_59_0to60.bag/trunk_label_ld_2d"
-    img3d_inst = IMG3D(json.load(open(os.path.join(pgt3d_dir, "../calibs/camera11_0_compressed.json"), "r")))
-    out_pgt3d_dir = "/mnt/disk2T/process/auto_label/TAD_front_lidar_2025-02-05-15-02-04_59_0to60.bag/trunk_label_ld_3d_pgt"
+    import sys
+    dir_path = sys.argv[1]
+    pgt3d_dir = os.path.join(dir_path, "lane_autolabel/trunk_label_ld_3d")
+    pgt2d_dir = os.path.join(dir_path, "lane_autolabel/lane_infer_2d")  # 2d infer
+    img_dir = os.path.join(dir_path, "img/camera11_0_compressed")
+    img3d_inst = IMG3D(json.load(open(os.path.join(dir_path, "calibs/camera11_0_compressed.json"), "r")))
+    out_pgt3d_dir = os.path.join(dir_path, "lane_autolabel/trunk_label_ld_3d_refine2d")
     os.makedirs(out_pgt3d_dir, exist_ok=True)
     
+    lane_visualizer = LaneVisualizer()
+
     files = sorted([os.path.join(pgt3d_dir, f) for f in os.listdir(pgt3d_dir) if f.endswith(".json")])
     success_num = 0
 
-    video_writer = cv2.VideoWriter(os.path.join(out_pgt3d_dir, "../lane_matching.mp4"), cv2.VideoWriter_fourcc(*'mp4v'), 10, (1280, 720))
+    matching_video_writer = cv2.VideoWriter(os.path.join(out_pgt3d_dir, "../lane_matching.mp4"), cv2.VideoWriter_fourcc(*'mp4v'), 10, (1280, 720))
+    refine_video_writer = cv2.VideoWriter(os.path.join(out_pgt3d_dir, "../lane_refine.mp4"), cv2.VideoWriter_fourcc(*'mp4v'), 10, (1280, 720))
     for pgt3d_path in files:
         pgt2d_path = pgt3d_path.replace(pgt3d_dir, pgt2d_dir)
         if not os.path.exists(pgt2d_path):
@@ -168,15 +173,20 @@ if __name__ == "__main__":
         pgt_lanes = json.load(open(pgt2d_path, "r"))
         pgt_lanes = [LaneLine.from_dict(pgt_lane) for pgt_lane in pgt_lanes]
 
-        res, tk_lanes, vis_img = merge_type(tk_lanes, img3d_inst, pgt_lanes, vis=True)
+        img = cv2.imread(os.path.join(img_dir, os.path.basename(pgt3d_path).replace(".json", ".jpg")))
+        res, tk_lanes, vis_img = merge_type(tk_lanes, img3d_inst, pgt_lanes, vis=True, img=img)
         if res:
             out_path = pgt3d_path.replace(pgt3d_dir, out_pgt3d_dir)
             res = [tk_lane.to_dict() for tk_lane in tk_lanes]
             json.dump(res, open(out_path, "w"), indent=4)
             # print("merge success")
             success_num += 1
-            video_writer.write(vis_img)
+            matching_video_writer.write(vis_img)
+            vis_img = lane_visualizer.visualize_tk_lanes_multiimg([img], tk_lanes, [img3d_inst])
+            vis_img = cv2.resize(vis_img, (1280, 720))
+            refine_video_writer.write(vis_img)
+
         else:
             print("merge failed")
-    video_writer.release()
+    matching_video_writer.release()
     print(f"success_num: {success_num}/{len(files)}")

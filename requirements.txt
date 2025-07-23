@@ -1,0 +1,7 @@
+numpy
+opencv-python
+pillow
+tqdm
+onnxruntime-gpu>=1.18.0
+taskflow>=1.0.0
+rosbag

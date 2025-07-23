@@ -16,9 +16,11 @@ import gc
 import copy
 import logging
 from datetime import datetime
+from typing import List
 
 sys.path.append("/home/cjs/trunk_ws/tools/model_tools/tk_lane_infer")
 from tk_lane_infer import BEVLaneDetector
+from lane_auto_label.utils.utils import NumpyEncoder
 
 # Configure logging
 def setup_logger(log_dir='logs'):
@@ -51,11 +53,6 @@ def setup_logger(log_dir='logs'):
 
 logger = setup_logger()
 
-class NumpyEncoder(json.JSONEncoder):
-    def default(self, obj):
-        if isinstance(obj, np.float32):
-            return float(obj)
-        return super(NumpyEncoder, self).default(obj)
 
 def process_image(bevlane_infer, img_path, dst_vis_dir, dst_json_dir, vis_pred=False):
     try:
@@ -164,9 +161,9 @@ def process_scene(args):
             return False
             
         # 创建输出目录
-        dst_vis_dir = os.path.join(outdir, scene_name, 'map_vis')
+        dst_vis_dir = os.path.join(outdir, scene_name, 'lane_autolabel/lane_infer_vis_3d')
         os.makedirs(dst_vis_dir, exist_ok=True)
-        dst_json_dir = os.path.join(outdir, scene_name, 'trunk_label_ld')
+        dst_json_dir = os.path.join(outdir, scene_name, 'lane_autolabel/lane_infer_3d')
         os.makedirs(dst_json_dir, exist_ok=True)
         
         # ==================== 图像处理 ====================
@@ -273,6 +270,7 @@ def main():
         scene_path = os.path.join(args.scenes_dir, d)
         if os.path.isdir(scene_path):
             calib_path = os.path.join(scene_path, 'calibs/camera11_0_compressed.json')
+            print(calib_path)
             img_dir = os.path.join(scene_path, 'img/camera11_0_compressed')
             if os.path.exists(calib_path) and os.path.exists(img_dir):
                 scene_dirs.append(scene_path)

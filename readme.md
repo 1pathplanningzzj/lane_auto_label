@@ -10,3 +10,6 @@
 ```
 python lane_auto_label/core/lane_fusion/lane_fusion.py --scene_dir /mnt/disk2T/process/auto_label/TAD_front_lidar_2025-02-05-15-02-04_59_0to60.bag/ --out_dir /mnt/disk2T/process/auto_label/TAD_front_lidar_2025-02-05-15-02-04_59_0to60.bag/ --optimize --vis
 ```
+
+
+模块化可配置，基于taskflow实现

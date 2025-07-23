@@ -4,16 +4,14 @@
 
 
 ## 数据推理
-基于tk_lane_infer实现
+1. 3D推理
 ```
-# 对车道线V1.14数据进行推理，结果保存至其他路径下
-python tools/dataset_converter/map_tools/lane_infer.py --config_path tools/dataset_converter/map_tools/config/lane_config.yaml --scenes_dir data/mtl/v1.14/scenes/ --outdir data/mtl/v1.14_lanepgt/scenes/ --max_workers 32
-
-# 会推理得到map_vis和trunk_label_ld文件夹
+python lane_auto_label/core/lane_infer/lane_infer.py --config_path lane_auto_label/core/lane_infer/config/lane_config.yaml --scenes_dir /mnt/disk2T/process/auto_label/new --outdir /mnt/disk2T/process/auto_label/new --max_workers 32
+# 会推理得到lane_autolabel/map_vis和lane_autolabel/trunk_label_ld文件夹
 
 ```
 
-2D推理
+2. 2D推理
 ```
 python lane_auto_label/core/lane_infer/condlanenet_infer.py
 ```

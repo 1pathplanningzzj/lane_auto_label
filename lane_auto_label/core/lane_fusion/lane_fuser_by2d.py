@@ -4,7 +4,7 @@ from typing import List, Tuple
 import json
 import numpy as np
 import cv2
-
+from tqdm import tqdm
 from scipy.spatial import KDTree
 from scipy.interpolate import splprep, splev
 from shapely.geometry import Polygon, LineString, Point
@@ -12,8 +12,10 @@ from collections import defaultdict
 import matplotlib.pyplot as plt
 from mpl_toolkits.mplot3d import Axes3D
 from scipy.interpolate import splprep, splev, splint, interp1d
+from scipy.spatial.transform import Rotation
 
 from trajdb import PoseDB
+from ppdb import PPDB
 from img3d import IMG3D
 from trunk_lane_devkit import LaneLine, LinePt
 from trunk_lane_devkit.utils import pack_img3d_params, \
@@ -31,7 +33,16 @@ class LaneFusion:
                  merge_threshold=1.0,
                  outlier_std_threshold=3.0,
                  min_points_per_segment=5,
-                 z_weight=1.0):  # 新增：z坐标权重因子
+                 x_weight=1.0,
+                 y_weight=1.0,
+                 z_weight=1.0,
+                 # roi cut for kdtree search
+                 x_range=[-20, 50],
+                 y_range=[-50, 50],
+                 z_range=[-5, 5],
+                 match_threshold=0.2,
+                 min_match_points=5,
+                 ):  # 新增：z坐标权重因子
         """
         初始化车道线融合器
         
@@ -56,7 +67,14 @@ class LaneFusion:
         self.merge_threshold = merge_threshold
         self.outlier_std_threshold = outlier_std_threshold
         self.min_points_per_segment = min_points_per_segment
+        self.x_weight = x_weight
+        self.y_weight = y_weight
         self.z_weight = z_weight
+        self.x_range = x_range
+        self.y_range = y_range
+        self.z_range = z_range
+        self.match_threshold = match_threshold
+        self.min_match_points = min_match_points
         
         # 存储融合状态的核心数据结构
         self.global_points = {}          # 点ID -> (x, y, z, count)
@@ -91,7 +109,7 @@ class LaneFusion:
         
         参数:
         lane_lines: 当前帧检测到的车道线列表
-        pose: 4x4变换矩阵，将当前帧的点变换到全局坐标系
+        pose: 字典格式的位姿信息，包含x, y, z等字段
         """
         # 存储当前帧观测
         img3d_pose = pack_img3d_params(pose)
@@ -103,25 +121,29 @@ class LaneFusion:
             # 变换到全局坐标
             global_line = transform_laneline_points_to_global(img3d_pose, tk_line)
             global_lines.append(global_line)
-        
         # 融合当前帧检测到的车道线
-        self._fuse_frame(global_lines)
+        self._fuse_frame(global_lines, pose)
 
-    def _fuse_frame(self, global_lines: List[LaneLine]):
+    def _fuse_frame(self, global_lines: List[LaneLine], global_pose):
         """融合当前帧检测到的车道线到全局地图"""
+        
         # 如果没有现存车道线，直接添加所有点
         if not self.global_points:
             for tk_line in global_lines:
                 self._add_new_line(tk_line)
             return
-        
-        # 为现有全局点构建KDTree加速最近邻搜索 - 包含Z坐标
-        global_points_array = np.array([[p[0], p[1], p[2] * self.z_weight] for p in self.global_points.values()])
+
+        # 为所有全局点构建KDTree加速最近邻搜索
+        global_points_array = np.array([[p[0]*self.x_weight, p[1]*self.y_weight, p[2] * self.z_weight] for p in self.global_points.values()])
         kdtree = KDTree(global_points_array)
+        
+        # 计算当前检测点的范围边界
+        bounds = self._calculate_search_bounds(global_lines, self.x_range, self.y_range, self.z_range)
         
         # 处理每条新检测的车道线
         for line in global_lines:
             pts = np.array(line.get_pts()).T
+
             if pts.size == 0:
                 print(2222)
                 continue
@@ -129,14 +151,14 @@ class LaneFusion:
             # 寻找所有匹配点
             matched_indices = set()
             for point in pts:
-                # 创建带有Z权重缩放的查询点
-                weighted_point = [point[0], point[1], point[2] * self.z_weight]
-                dist, idx = kdtree.query(weighted_point, k=1, distance_upper_bound=self.distance_threshold)
+                # 创建带有坐标权重缩放的查询点
+                weighted_point = [point[0]*self.x_weight, point[1]*self.y_weight, point[2] * self.z_weight]
+                dist, idx = self._constrained_search(kdtree, weighted_point, bounds)
                 if dist < self.distance_threshold:
                     matched_indices.add(idx)
             
             # 如果没有任何点匹配，添加为新车道线
-            min_match_ratio = max(0.2, 5 / len(pts))  # 至少匹配5个点或20%的点
+            min_match_ratio = max(self.match_threshold, self.min_match_points / len(pts))
             if len(matched_indices) < min_match_ratio * len(pts):
                 self._add_new_line(line)
                 continue
@@ -384,27 +406,27 @@ class LaneFusion:
         if len(points) < 2:
             return points
         
-        # 2. 尝试样条曲线拟合
-        if len(points) >= 4:
-            try:
-                points_t = points.T
-                tck, u = splprep(points_t, s=0.1, k=min(3, len(points_t[0])-1))
+        # # 2. 尝试样条曲线拟合
+        # if len(points) >= 4:
+        #     try:
+        #         points_t = points.T
+        #         tck, u = splprep(points_t, s=0.1, k=min(3, len(points_t[0])-1))
                 
-                # 计算曲线总长度
-                def integrand(u_val):
-                    dx, dy, dz = splev(u_val, tck, der=1)
-                    return np.sqrt(dx**2 + dy**2 + dz**2)
+        #         # 计算曲线总长度
+        #         def integrand(u_val):
+        #             dx, dy, dz = splev(u_val, tck, der=1)
+        #             return np.sqrt(dx**2 + dy**2 + dz**2)
                 
-                total_length = splint(0, 1, integrand)
+        #         total_length = splint(0, 1, integrand)
                 
-                # 按5米间隔重采样
-                num_points = max(2, int(np.ceil(total_length / 5)))
-                u_new = np.linspace(0, 1, num_points)
-                resampled = splev(u_new, tck)
-                return np.column_stack(resampled)
+        #         # 按5米间隔重采样
+        #         num_points = max(2, int(np.ceil(total_length / 5)))
+        #         u_new = np.linspace(0, 1, num_points)
+        #         resampled = splev(u_new, tck)
+        #         return np.column_stack(resampled)
                 
-            except Exception as e:
-                print(f"3D spline fitting failed: {e}, using linear interpolation instead")
+        #     except Exception as e:
+        #         print(f"3D spline fitting failed: {e}, using linear interpolation instead")
         
         # 3. 线性插值回退方案
         try:
@@ -512,9 +534,10 @@ class LaneFusion:
             filtered_line, filtered_counts = self._remove_outliers(line, count_list)
             
             # 参数化曲线拟合 - 使用3D拟合
-            param_line = self._parameterize_lane_3d(filtered_line)
+            # param_line = self._parameterize_lane_3d(filtered_line)
             # 备选XY拟合：param_line = self._parameterize_lane_xy(filtered_line)
-            
+            param_line = filtered_line
+
             optimized_lines.append(param_line)
             optimized_counts.append(filtered_counts)
         
@@ -637,6 +660,66 @@ class LaneFusion:
         
         return connected_lines
 
+    def _calculate_search_bounds(self, global_lines, x_range, y_range, z_range):
+        """
+        计算当前检测点的搜索范围边界
+        
+        参数:
+        global_lines: 当前帧检测到的全局车道线
+        x_range: x方向搜索范围 [min, max]
+        y_range: y方向搜索范围 [min, max]
+        z_range: z方向搜索范围 [min, max]
+        
+        返回:
+        bounds: (x_min, x_max, y_min, y_max, z_min, z_max) 搜索范围边界
+        """
+        # 收集所有当前检测点的全局坐标
+        all_points = []
+        for line in global_lines:
+            pts = np.array(line.get_pts()).T
+            if pts.size > 0:
+                all_points.extend(pts)
+        
+        if not all_points:
+            # 如果没有检测点，使用默认范围
+            return (x_range[0], x_range[1], y_range[0], y_range[1], z_range[0], z_range[1])
+        
+        all_points = np.array(all_points)
+        
+        # 直接计算全局坐标系下的范围
+        x_min, x_max = all_points[:, 0].min(), all_points[:, 0].max()
+        y_min, y_max = all_points[:, 1].min(), all_points[:, 1].max()
+        z_min, z_max = all_points[:, 2].min(), all_points[:, 2].max()
+        
+        return (x_min + x_range[0], x_max + x_range[1], 
+                y_min + y_range[0], y_max + y_range[1], 
+                z_min + z_range[0], z_max + z_range[1])
+
+    def _constrained_search(self, kdtree, query_point, bounds):
+        """
+        基于范围约束的KDTree搜索
+        
+        参数:
+        kdtree: KDTree对象
+        query_point: 查询点 [x, y, z]
+        bounds: (x_min, x_max, y_min, y_max, z_min, z_max) 搜索范围边界
+        
+        返回:
+        dist, idx: 距离和索引
+        """
+        x, y, z = query_point
+        x_min, x_max, y_min, y_max, z_min, z_max = bounds
+        
+        # 检查查询点是否在预期范围内
+        if (x_min <= x <= x_max) and (y_min <= y <= y_max) and (z_min <= z <= z_max):
+            # 在范围内则使用标准阈值
+            dist, idx = kdtree.query(query_point, k=1, distance_upper_bound=self.distance_threshold)
+        else:
+            # 范围外则放宽阈值
+            dist, idx = kdtree.query(query_point, k=1, distance_upper_bound=2*self.distance_threshold)
+        
+        return dist, idx
+
     def vis_static_map(self, optimized=False):
         """可视化静态地图"""
         if optimized:
@@ -668,7 +751,7 @@ class LaneFusion:
         
         # 自动调整视角
         ax.view_init(elev=30, azim=45)
-        plt.show()
+        # plt.show()
 
     def interp_line3d(self, line: np.ndarray) -> np.ndarray:
         """对 3D 线段按固定间隔插值（基于 X 轴间隔）
@@ -709,8 +792,7 @@ class LaneFusion:
         new_line.append(line[-1])  # 添加终点
         return np.array(new_line)
 
-
-    def vis_static_map_on_img(self, optimized=False):
+    def vis_static_map_on_img(self, scene_dir, vis_window=False, optimized=False):
         """可视化静态地图和pose - 在图像上显示投影"""
         if optimized:
             if self.connected_lines is None:
@@ -732,7 +814,6 @@ class LaneFusion:
             ))
 
         # img_dir
-        scene_dir = "/mnt/disk2T/process/auto_label/TAD_front_lidar_2025-02-05-15-02-04_59_0to60.bag"
         img_dir = os.path.join(scene_dir, "img/camera11_0_compressed")
         img_files = sorted([os.path.join(img_dir, f) for f in os.listdir(img_dir) if f.endswith(".jpg")])
 
@@ -743,13 +824,15 @@ class LaneFusion:
         calib_file = os.path.join(scene_dir, "calibs/camera11_0_compressed.json")
         calib_img3d = IMG3D(json.load(open(calib_file, "r")))
 
-        pgt_dir = os.path.join(scene_dir, "trunk_label_ld_3d")
+        pgt_dir = os.path.join(scene_dir, "lane_autolabel/trunk_label_ld_3d")
         os.makedirs(pgt_dir, exist_ok=True)
 
         visualizer = LaneVisualizer()
 
-        video_writer = cv2.VideoWriter(os.path.join(scene_dir, "lane_res.mp4"), cv2.VideoWriter_fourcc(*"mp4v"), 10, (1280, 720))
-        for img_file in img_files:  # 限制显示的帧数
+        video_writer = cv2.VideoWriter(os.path.join(scene_dir, "lane_autolabel/trunk_label_ld_3d.mp4"), cv2.VideoWriter_fourcc(*"mp4v"), 10, (1280, 720))
+        out_vis_dir = os.path.join(scene_dir, "lane_autolabel/trunk_label_ld_3d_vis")
+        os.makedirs(out_vis_dir, exist_ok=True)
+        for img_file in tqdm(img_files, desc="generate frame gt"):  # 限制显示的帧数
             img = cv2.imread(img_file)
             img = calib_img3d.img_remap(img)
             # 获取pose
@@ -797,142 +880,67 @@ class LaneFusion:
                     tmp_tk_lanes_res.append(tmp_tk_lanes[idx])
             
             lane_res = visualizer.visualize_tk_lanes_multiimg([img], tmp_tk_lanes_res, [calib_img3d])
-            cv2.imshow("lane_res", lane_res)
-            cv2.waitKey(0)
+            if vis_window:
+                cv2.imshow("lane_res", lane_res)
+                cv2.waitKey(1)
             lane_res = cv2.resize(lane_res, (1280, 720))
             video_writer.write(lane_res)
+            cv2.imwrite(os.path.join(out_vis_dir, os.path.basename(img_file)), lane_res)
 
             # tmp save json 
             pgt_type_path = os.path.join(pgt_dir, os.path.basename(img_file).replace(".jpg", ".json"))
             res = [line.to_dict() for line in tmp_tk_lanes_res]
             with open(pgt_type_path, "w") as f:
                 json.dump(res, f, indent=4)
+
+
+def trans2d_to_3d(lane_lines: List[LaneLine], pcd: np.ndarray, img3d_inst: IMG3D):
+    """将2D车道线转换为3D车道线"""
+    # Project 3D points to 2D image plane
+    pts3d = pcd[:, :3]  # N x 3 points
+
+    pts3d_cam = img3d_inst.car2cam(pts3d)
+    pts3d_img, mask = img3d_inst.cam2img(pts3d_cam)
+    in_img = pts3d_img[:, 0] > 0 
+    in_img = np.logical_and(in_img, pts3d_img[:, 0] < img3d_inst.cam_info['IMG_W'])
+    in_img = np.logical_and(in_img, pts3d_img[:, 1] > 0)
+    in_img = np.logical_and(in_img, pts3d_img[:, 1] < img3d_inst.cam_info['IMG_H'])
+    mask = np.logical_and(mask, in_img)
+    pts3d = pts3d[mask]
+    pts3d_img = pts3d_img[mask]
+    pts3d_img = pts3d_img.astype(np.int32)
+
+    # # debug show 
+    # img = np.ones((img3d_inst.cam_info['IMG_H'], img3d_inst.cam_info['IMG_W'], 3)) * 255
+    # for pt in pts3d_img:
+    #     img[pt[1], pt[0]] = 0
+    # cv2.imshow("img", img)
+    # cv2.waitKey(0)
+
+    for lane in lane_lines:
+        pts2d = np.array(lane.get_pts()).T
+
+        # Skip if no points
+        if len(pts2d) == 0:
+            continue
+
+        # For each 2D lane point, find closest projected 3D point
+        new_pts = []
+        for idx, pt2d in enumerate(pts2d):
+            # Calculate distances to all 3D points
+            dists = np.sqrt(np.sum((pts3d_img[:, :2] - pt2d[:2][None, :])**2, axis=1))
+            
+            # Find closest point within threshold
+            min_idx = np.argmin(dists)
+            min_dist = dists[min_idx]
+            
+            if min_dist < 10: # Distance threshold, unit pixel
+                # Use 3D point Z value
+                new_pt = LinePt(pts3d[min_idx, 0], pts3d[min_idx, 1], pts3d[min_idx, 2])
+                new_pts.append(new_pt)
                 
+        # Update lane points with Z values
+        if len(new_pts) > 0:
+            lane._pts = new_pts
 
-def arg_parser():
-    parser = argparse.ArgumentParser(description='Lane Fusion for Static Map Generation')
-    parser.add_argument('--scene_dir', type=str, required=True, help='Directory containing pose data and lane detections')
-    parser.add_argument('--out_dir', type=str, required=True, help='Output directory for results')
-    parser.add_argument('--optimize', action='store_true', help='Enable outlier filtering and parameterization')
-    parser.add_argument('--vis', action='store_true', help='Visualize results')
-    parser.add_argument('--accumulate', type=int, default=10, help='Accumulation threshold')
-    parser.add_argument('--distance', type=float, default=0.3, help='Distance threshold for point matching')
-    parser.add_argument('--z_weight', type=float, default=1.0, help='Weight factor for Z coordinate in distance calculation')
-    args = parser.parse_args()
-    return args
-
-
-def main():
-    args = arg_parser()
-    # 确保输出目录存在
-    os.makedirs(args.out_dir, exist_ok=True)
-    
-    # 创建融合器
-    fusion = LaneFusion(
-        accumulation_threshold=args.accumulate, 
-        distance_threshold=args.distance, 
-        max_merge_distance=1.0,
-        poly_order=3,
-        segment_length=20,
-        resample_step=0.5,
-        merge_threshold=1.0,
-        outlier_std_threshold=0.5,
-        min_points_per_segment=5,
-        z_weight=args.z_weight
-    )
-
-    # 定位输入文件
-    lane_dir = os.path.join(args.scene_dir, "trunk_label_ld")
-    if not os.path.exists(lane_dir):
-        print(f"Error: Lane directory not found: {lane_dir}")
-        return
-        
-    lane_files = sorted([os.path.join(lane_dir, f) for f in os.listdir(lane_dir) if f.endswith(".json")])
-    
-    pose_db_path = os.path.join(args.scene_dir, "reconstruction/posedb")
-    if not os.path.exists(pose_db_path):
-        print(f"Error: PoseDB not found: {pose_db_path}")
-        return
-        
-    pose_db = PoseDB(pose_db_path)
-    
-    # 处理帧数限制
-    frame_step = 2
-    
-    print(f"Processing {len(lane_files)} frames with step {frame_step}...")
-    
-    # 处理每帧数据
-    processed_frames = 0
-    for i in range(0, len(lane_files), frame_step):
-        lane_file = lane_files[i]
-        try:
-            with open(lane_file, "r") as f:
-                frame_lanes = json.load(f)
-                frame_lanes = [LaneLine.from_dict(lane) for lane in frame_lanes]
-            
-            # 提取时间戳 (假设文件名是时间戳)
-            ts = int(os.path.splitext(os.path.basename(lane_file))[0])
-            
-            # 获取位姿
-            pose = pose_db.get(ts)
-            
-            if not pose.status:
-                print(f"Pose {ts} not found")
-                continue
-            
-            # 过滤范围内的车道线
-            frame_lanes = fusion.filter_range(frame_lanes,
-                                              x_min=10,
-                                              x_max=40,
-                                              y_min=-10,
-                                              y_max=10,
-                                              z_min=-5,
-                                              z_max=5)
-            
-            # 添加当前帧到融合器
-            fusion.add_frame(frame_lanes, pose.data)
-            processed_frames += 1
-            
-            if processed_frames % 100 == 0:
-                print(f"Processed {processed_frames} frames...")
-                
-        except Exception as e:
-            print(f"Error processing frame {lane_file}: {e}")
-    
-    print(f"Successfully processed {processed_frames} frames")
-    
-    # 可视化和保存结果
-    if args.vis:
-        fusion.vis_static_map(optimized=False)
-        
-        if args.optimize:
-            fusion.vis_static_map(optimized=True)
-            fusion.vis_static_map_on_img(optimized=True)
-    
-    # 保存地图
-    output_file = os.path.join(args.out_dir, "static_lane_map.json")
-    
-    if args.optimize:
-        # 获取优化后的地图
-        optimized_lines, point_counts = fusion.optimize_map()
-        map_data = {
-            "lines": [line.tolist() for line in optimized_lines],
-            "counts": point_counts
-        }
-    else:
-        # 获取原始地图
-        lines, counts = fusion.get_static_map()
-        map_data = {
-            "lines": [line.tolist() for line in lines],
-            "counts": counts
-        }
-    
-    with open(output_file, 'w') as f:
-        json.dump(map_data, f, indent=2)
-    print(f"Saved map to {output_file}")
-
-    print("Processing complete.")
-
-
-if __name__ == "__main__":
-    main()
+    return lane_lines
