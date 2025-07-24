@@ -41,7 +41,8 @@ tasks:
       min_match_points: 5
 
       frame_step: 2
-      output_dir: "lane_autolabel/static_lane_map.json"
+      output_dir: "lane_autolabel"
+      time_clips: [[0.0, 0.3], [0.3, 0.6], [0.6, 1.0]]
 
 # 数据配置
 data:

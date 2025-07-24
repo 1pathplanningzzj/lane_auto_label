@@ -89,65 +89,34 @@ class LaneFusionTask(task.Task):
             
             # 处理每帧数据
             processed_frames = 0
-            for i in tqdm(range(0, len(lane_files), frame_step), desc="Processing frames"):
-                lane_file = lane_files[i]
-                try:
-                    with open(lane_file, "r") as f:
-                        frame_lanes = json.load(f)
-                        frame_lanes = [LaneLine.from_dict(lane) for lane in frame_lanes]
-                    
-                    ts = int(os.path.splitext(os.path.basename(lane_file))[0])
-                    
-                    # 获取位姿
-                    pose = pose_db.get(ts)
-                    
-                    if not pose.status:
-                        continue
-                    
-                    # 查询点云数据
-                    pcd = pp_db.query_pc(ts, left=30, right=30, front=30, back=0, up=51, down=2, time_range=600)
-                    pcd = pcd[pcd[:, 0] < 30]
-                    pcd = pcd[:, :4]
-                    
-                    # 2D到3D转换
-                    frame_lanes = trans2d_to_3d(frame_lanes, pcd, img3d_inst)
 
-                    # 添加当前帧到融合器
-                    self.fuser.add_frame(frame_lanes, pose.data)
-                    processed_frames += 1
-                    
-                except Exception as e:
-                    print(f"Error processing frame {lane_file}: {e}")
-                    continue
-            
-            # 可视化和保存结果
-            if vis:
+            time_clips = kwargs.get('time_clips', None)  # [[ts_start1, ts_end1], [ts_start2, ts_end2], ...]
+            time_clips = self.parse_time_clips(time_clips, lane_files)
+
+            for time_clip in time_clips:
+                self.fuser.reset()
+                ts_start, ts_end = time_clip
+                lane_files_clip = [lane_file for lane_file in lane_files if int(os.path.splitext(os.path.basename(lane_file))[0]) >= ts_start and int(os.path.splitext(os.path.basename(lane_file))[0]) <= ts_end]
+                lines, counts = self.process_time_clip(lane_files_clip, time_clip, pose_db, pp_db, img3d_inst, frame_step, optimize, vis, scene_dir)
+                processed_frames += len(lane_files_clip) // frame_step
+                # 保存地图
+                output_file = os.path.join(out_dir, f"static_lane_map_{ts_start}_{ts_end}.json")
+
                 if optimize:
-                    lines, counts = self.fuser.optimize_map()
-                else:  
-                    # original map without optimization
+                    optimized_lines, point_counts = self.fuser.optimize_map()
+                    map_data = {
+                        "lines": [line.tolist() for line in optimized_lines],
+                        "counts": point_counts
+                    }
+                else:
                     lines, counts = self.fuser.get_static_map()
-                self.fuser.vis_static_map(lines)
-                self.fuser.vis_static_map_on_img(lines, scene_dir=scene_dir)
-            
-            # 保存地图
-            output_file = os.path.join(out_dir, "static_lane_map.json")
-
-            if optimize:
-                optimized_lines, point_counts = self.fuser.optimize_map()
-                map_data = {
-                    "lines": [line.tolist() for line in optimized_lines],
-                    "counts": point_counts
-                }
-            else:
-                lines, counts = self.fuser.get_static_map()
-                map_data = {
-                    "lines": [line.tolist() for line in lines],
-                    "counts": counts
-                }
-            
-            with open(output_file, 'w') as f:
-                json.dump(map_data, f, indent=2)
+                    map_data = {
+                        "lines": [line.tolist() for line in lines],
+                        "counts": counts
+                    }
+                
+                with open(output_file, 'w') as f:
+                    json.dump(map_data, f, indent=2)
             
             return {
                 'status': 'success',
@@ -173,6 +142,82 @@ class LaneFusionTask(task.Task):
         # 清理临时文件或其他回滚操作
         print(f"Reverting task {self.name}...")
         return None
+
+    def parse_time_clips(self, time_clips, lane_files):
+        """
+        transform the time_clips to timestamp format
+            time_clips: [[ts_start1, ts_end1], [ts_start2, ts_end2], ...]
+            lane_files: [lane_file1, lane_file2, ...]
+        """
+        res_time_clips = []
+        all_times = sorted([int(os.path.splitext(os.path.basename(lane_file))[0]) for lane_file in lane_files])
+        if time_clips is not None:
+            if len(time_clips) == 0:
+                return [[all_times[0], all_times[-1]]]
+            if time_clips[0][0] < 1:
+                # if format is reletive normalized to [0, 1]
+                time_gap = all_times[-1] - all_times[0]
+                for time_clip in time_clips:
+                    res_time_clips.append([int(time_clip[0] * time_gap + all_times[0]), int(time_clip[1] * time_gap + all_times[0])])
+            else:
+                # if format is timestamp format 
+                res_time_clips = time_clips
+        else:
+            # all files
+            res_time_clips = [[all_times[0], all_times[-1]]]
+
+        return res_time_clips
+
+    def process_time_clip(self, lane_files, time_clip, pose_db, pp_db, img3d_inst, frame_step, optimize, vis, scene_dir=None):
+        """
+        对一个时间片段进行处理，进行fuser，输出融合后的车道线
+
+        """
+        processed_frames = 0  # 初始化processed_frames变量
+        
+        for i in tqdm(range(0, len(lane_files), frame_step), desc="Processing frames"):
+            lane_file = lane_files[i]
+            try:
+                with open(lane_file, "r") as f:
+                    frame_lanes = json.load(f)
+                    frame_lanes = [LaneLine.from_dict(lane) for lane in frame_lanes]
+                
+                ts = int(os.path.splitext(os.path.basename(lane_file))[0])
+                
+                # 获取位姿
+                pose = pose_db.get(ts)
+                
+                if not pose.status:
+                    continue
+                
+                # 查询点云数据
+                pcd = pp_db.query_pc(ts, left=30, right=30, front=30, back=0, up=51, down=2, time_range=600)
+                pcd = pcd[pcd[:, 0] < 30]
+                pcd = pcd[:, :4]
+                
+                # 2D到3D转换
+                frame_lanes = trans2d_to_3d(frame_lanes, pcd, img3d_inst)
+
+                # 添加当前帧到融合器
+                self.fuser.add_frame(frame_lanes, pose.data)
+                processed_frames += 1
+                
+            except Exception as e:
+                print(f"Error processing frame {lane_file}: {e}")
+                continue
+        
+        # 可视化和保存结果
+        if vis:
+            if optimize:
+                lines, counts = self.fuser.optimize_map()
+            else:  
+                # original map without optimization
+                lines, counts = self.fuser.get_static_map()
+            # self.fuser.vis_static_map(lines)
+            if scene_dir:
+                self.fuser.vis_static_map_on_img(lines, scene_dir=scene_dir, time_range=time_clip)
+
+        return lines, counts
 
 
 if __name__ == "__main__":

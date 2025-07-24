@@ -2,7 +2,7 @@ from shapely.geometry import Polygon, LineString, Point
 import copy
 import numpy as np
 from typing import List, Any
-from trunk_lane_devkit.data_type import LaneLine
+from trunk_lane_devkit.data_type import LaneLine, LinePt
 from img3d import IMG3D
 import json 
 import cv2
@@ -11,15 +11,13 @@ from scipy.optimize import linear_sum_assignment
 from trunk_lane_devkit.visualizer import LaneVisualizer
 
 
-def distrance(line1, line2, type=""):
+def distance(line1, line2, type=""):
     """
     计算两条线之间的距离
     """
     line1 = LineString(line1)
     line2 = LineString(line2)
     return line1.distance(line2)
-
-
 
 def merge_type(tk_lanes: List[LaneLine], img3d_inst:IMG3D, pgt_lanes: List[LaneLine], vis=False, img=None):
     """
@@ -144,6 +142,28 @@ def match_lane(lanes1, lanes2):
             
     return matches, cost_matrix
     
+
+def filter_range(lane_lines: List[LaneLine],
+                    x_min: float = 10,
+                    x_max: float = 20,
+                    y_min: float = -10,
+                    y_max: float = 10,
+                    z_min: float = -1,
+                    z_max: float = 1) -> List[LaneLine]:
+    """过滤掉不在视野范围内的车道线"""
+    for idx, lane_line in enumerate(lane_lines):
+        pts = np.array(lane_line.get_pts()).T
+        if pts.size == 0:
+            continue
+        # 筛选在范围内的点 - 新增Z坐标范围
+        valid_mask = (pts[:, 0] > x_min) & (pts[:, 0] < x_max) & \
+                        (pts[:, 1] > y_min) & (pts[:, 1] < y_max) & \
+                        (pts[:, 2] > z_min) & (pts[:, 2] < z_max)
+        valid_pts = pts[valid_mask]
+        lane_lines[idx]._pts = [LinePt(x, y, z) for x, y, z in zip(valid_pts[:, 0], valid_pts[:, 1], valid_pts[:, 2])]
+    
+    return lane_lines
+
 
 if __name__ == "__main__":
     import os 

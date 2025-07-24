@@ -23,6 +23,9 @@ from trunk_lane_devkit.utils import pack_img3d_params, \
     transform_laneline_points_to_local, transform_laneline_points_to_global
 from trunk_lane_devkit.visualizer import LaneVisualizer
 
+from lane_auto_label.core.lane_fusion.utils.utils import filter_range
+
+
 class LaneFusion:
     def __init__(self, 
                  accumulation_threshold=5, 
@@ -90,26 +93,6 @@ class LaneFusion:
         self.observations = []
         self.point_counter = 0
         self.lane_counter = 0
-
-    def filter_range(self, lane_lines: List[LaneLine],
-                     x_min: float = 10,
-                     x_max: float = 20,
-                     y_min: float = -10,
-                     y_max: float = 10,
-                     z_min: float = -1,
-                     z_max: float = 1) -> List[LaneLine]:
-        """过滤掉不在视野范围内的车道线"""
-        for idx, lane_line in enumerate(lane_lines):
-            pts = np.array(lane_line.get_pts()).T
-            if pts.size == 0:
-                continue
-            # 筛选在范围内的点 - 新增Z坐标范围
-            valid_mask = (pts[:, 0] > x_min) & (pts[:, 0] < x_max) & \
-                         (pts[:, 1] > y_min) & (pts[:, 1] < y_max) & \
-                         (pts[:, 2] > z_min) & (pts[:, 2] < z_max)
-            valid_pts = pts[valid_mask]
-            lane_lines[idx]._pts = [LinePt(x, y, z) for x, y, z in zip(valid_pts[:, 0], valid_pts[:, 1], valid_pts[:, 2])]
-        return lane_lines
 
     def add_frame(self, lane_lines, pose):
         """
@@ -796,10 +779,8 @@ class LaneFusion:
         new_line.append(line[-1])  # 添加终点
         return np.array(new_line)
 
-    def vis_static_map_on_img(self, lines, scene_dir, vis_window=False):
+    def vis_static_map_on_img(self, lines, scene_dir, time_range=None, vis_window=False):
         """可视化静态地图和pose - 在图像上显示投影"""
-        import pdb; pdb.set_trace()
-
         # transform to tk lanes 
         tk_lanes = []
         for line in lines:
@@ -827,9 +808,13 @@ class LaneFusion:
 
         visualizer = LaneVisualizer()
 
-        video_writer = cv2.VideoWriter(os.path.join(scene_dir, "lane_autolabel/trunk_label_ld_3d.mp4"), cv2.VideoWriter_fourcc(*"mp4v"), 10, (1280, 720))
+        video_writer = cv2.VideoWriter(os.path.join(scene_dir, f"lane_autolabel/trunk_label_ld_3d_{time_range[0]}_{time_range[1]}.mp4"), cv2.VideoWriter_fourcc(*"mp4v"), 10, (1280, 720))
         out_vis_dir = os.path.join(scene_dir, "lane_autolabel/trunk_label_ld_3d_vis")
         os.makedirs(out_vis_dir, exist_ok=True)
+
+        if time_range is not None:
+            img_files = [img_file for img_file in img_files if int(os.path.splitext(os.path.basename(img_file))[0]) >= time_range[0] and int(os.path.splitext(os.path.basename(img_file))[0]) <= time_range[1]]
+
         for img_file in tqdm(img_files, desc="generate frame gt"):  # 限制显示的帧数
             img = cv2.imread(img_file)
             img = calib_img3d.img_remap(img)
@@ -843,7 +828,7 @@ class LaneFusion:
             # 转换到当前相机坐标系
             tmp_tk_lanes = [transform_laneline_points_to_local(pose_img3d, lane) for lane in tk_lanes]
             # 过滤掉不在视野范围内的车道线
-            tmp_tk_lanes = self.filter_range(tmp_tk_lanes, x_min=-30, x_max=150, y_min=-10, y_max=10, z_min=-5, z_max=5)
+            tmp_tk_lanes = filter_range(tmp_tk_lanes, x_min=-30, x_max=150, y_min=-10, y_max=10, z_min=-5, z_max=5)
             tmp_tk_lanes_res = []
             for idx in range(len(tmp_tk_lanes)):
                 pts = np.array(tmp_tk_lanes[idx].get_pts()).T
