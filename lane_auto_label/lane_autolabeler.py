@@ -19,6 +19,7 @@ from taskflow import task
 from taskflow.patterns import linear_flow as lf
 
 from lane_auto_label.core.lane_infer.task_condalanenet_infer import LaneDetectionTask
+from lane_auto_label.core.lane_infer.task_bevlanedet_infer import BEVLaneDetectionTask
 from lane_auto_label.core.lane_fusion.task_fusion import LaneFusionTask
 from lane_auto_label.core.attr_fusion.task_attr_fusion import AttrFusionTask
 
@@ -105,6 +106,15 @@ class AutoLabeler:
                 )
                 self.tasks.append((task_name, task, task_params))
                 
+            elif task_type == 'bev_lane_infer':
+                task = BEVLaneDetectionTask(
+                    config_path=task_params.get('config_path'),
+                    img_topic=task_params.get('img_topic', 'camera11_0_compressed'),
+                    device_id=task_params.get('device_id', 0),
+                    name=f"bev_lane_inference_{task_name}"
+                )
+                self.tasks.append((task_name, task, task_params))
+                
             elif task_type == 'lane_fusion':
                 task = LaneFusionTask(
                     name=f"lane_fusion_{task_name}",
@@ -170,8 +180,13 @@ class AutoLabeler:
             for task_name, task_instance, task_params in self.tasks:
                 self.logger.info(f"执行任务: {task_name}")
                 
-                if task_name == 'lane_inference':
-                    # 车道线推理任务
+                if task_name == 'lane_inference_2d':
+                    # 2D车道线推理任务
+                    result = task_instance.execute(dataset_dir=dataset_dir, **task_params)
+                    results.append(result)
+                    
+                elif task_name == 'lane_inference_3d':
+                    # 3D车道线推理任务
                     result = task_instance.execute(dataset_dir=dataset_dir, **task_params)
                     results.append(result)
                     

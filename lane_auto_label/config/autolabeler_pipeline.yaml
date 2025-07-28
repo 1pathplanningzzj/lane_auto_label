@@ -8,8 +8,8 @@ pipeline:
   
 # 任务配置
 tasks:
-  # 车道线推理任务
-  lane_inference:
+  # 2D车道线推理任务
+  lane_inference_2d:
     name: "LaneDetectionTask"
     enabled: true
     type: "lane_infer"
@@ -18,6 +18,18 @@ tasks:
       img_topic: "camera11_0_compressed"
       output_dir: "lane_autolabel/lane_infer_2d"
       vis_dir: "lane_autolabel/lane_infer_vis_2d"
+    
+  # 3D车道线推理任务
+  lane_inference_3d:
+    name: "BEVLaneDetectionTask"
+    enabled: true
+    type: "bev_lane_infer"
+    params:
+      config_path: "lane_auto_label/core/lane_infer/config/lane_config.yaml"
+      img_topic: "camera11_0_compressed"
+      device_id: 0
+      output_dir: "lane_autolabel/lane_infer_3d"
+      vis_dir: "lane_autolabel/lane_infer_vis_3d"
     
   # 车道线融合任务
   lane_fusion:
