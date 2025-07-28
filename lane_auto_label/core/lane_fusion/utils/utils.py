@@ -2,7 +2,7 @@ from shapely.geometry import Polygon, LineString, Point
 import copy
 import numpy as np
 from typing import List, Any
-from trunk_lane_devkit.data_type import LaneLine, LinePt
+from trunk_lane_devkit.data_type import LaneLine, LinePt, LaneLineType
 from img3d import IMG3D
 import json 
 import cv2
@@ -19,16 +19,16 @@ def distance(line1, line2, type=""):
     line2 = LineString(line2)
     return line1.distance(line2)
 
-def merge_type(tk_lanes: List[LaneLine], img3d_inst:IMG3D, pgt_lanes: List[LaneLine], vis=False, img=None):
+def merge_type(lanes3d: List[LaneLine], lanes2d: List[LaneLine], img3d_inst:IMG3D, vis=False, img=None):
     """
-    tk_lanes: pgt 3d
+    lanes3d: pgt 3d
     img3d_inst: img3d instance
-    pgt_lanes: pgt 2d
+    lanes2d: pgt 2d
     """
     # proj 3d lane to 2d 
-    lanes_pts2d = []
-    for tk_lane in tk_lanes:
-        pts3d = np.array(tk_lane.get_pts()).T
+    lanes3d_pts2d = []
+    for lane3d in lanes3d:
+        pts3d = np.array(lane3d.get_pts()).T
         pts2d = []
         # get 2d projections
         pc_cam = img3d_inst.car2cam(pts3d)
@@ -36,13 +36,13 @@ def merge_type(tk_lanes: List[LaneLine], img3d_inst:IMG3D, pgt_lanes: List[LaneL
         for pt, mask in zip(img_arr, valid_mask):
             if mask and pt[0] > 0 and pt[0] < 1280 and pt[1] > 0 and pt[1] < 720:
                 pts2d.append([pt[0], pt[1]])
-        lanes_pts2d.append(np.array(pts2d, dtype=np.int32))
+        lanes3d_pts2d.append(np.array(pts2d, dtype=np.int32))
         
     # get pgt 2d lane 
-    pgt_lanes_pts2d = [np.array(pgt_lane.get_pts(), dtype=np.int32).T for pgt_lane in pgt_lanes]
+    lanes2d_pts2d = [np.array(lane2d.get_pts(), dtype=np.int32).T for lane2d in lanes2d]
     
     # do matching 
-    matches, cost_matrix = match_lane(lanes_pts2d, pgt_lanes_pts2d)
+    matches, cost_matrix = match_lane(lanes3d_pts2d, lanes2d_pts2d)
 
     if vis:
         if img is None:
@@ -52,21 +52,21 @@ def merge_type(tk_lanes: List[LaneLine], img3d_inst:IMG3D, pgt_lanes: List[LaneL
         for idx, (i, j) in enumerate(matches):
             color = (random.randint(0, 255), random.randint(0, 255), random.randint(0, 255))
             # Draw text for projected 3D lane (green)
-            if len(lanes_pts2d[i]) > 0:
-                pt = tuple(lanes_pts2d[i][0][:2])
+            if len(lanes3d_pts2d[i]) > 0:
+                pt = tuple(lanes3d_pts2d[i][0][:2])
                 cv2.putText(img, f"m-{idx}: 3D-{i} cost: {cost_matrix[i,j]:.2f}", pt, cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 128, 0), 2)
-                if len(lanes_pts2d[i]) >= 2:
-                    for idx in range(len(lanes_pts2d[i])-1):
-                        pt1 = tuple(lanes_pts2d[i][idx][:2])
-                        pt2 = tuple(lanes_pts2d[i][idx+1][:2])
+                if len(lanes3d_pts2d[i]) >= 2:
+                    for idx in range(len(lanes3d_pts2d[i])-1):
+                        pt1 = tuple(lanes3d_pts2d[i][idx][:2])
+                        pt2 = tuple(lanes3d_pts2d[i][idx+1][:2])
                         cv2.line(img, pt1, pt2, color, 3)  
             # Draw text for pgt 2D lane (red)
-            if len(pgt_lanes_pts2d[j]) > 0:
-                pt = tuple(pgt_lanes_pts2d[j][0][:2])
-                if len(pgt_lanes_pts2d[j]) >= 2:  # Need at least 2 points to draw a line
-                    for idx in range(len(pgt_lanes_pts2d[j])-1):
-                        pt1 = tuple(pgt_lanes_pts2d[j][idx][:2])
-                        pt2 = tuple(pgt_lanes_pts2d[j][idx+1][:2]) 
+            if len(lanes2d_pts2d[j]) > 0:
+                pt = tuple(lanes2d_pts2d[j][0][:2])
+                if len(lanes2d_pts2d[j]) >= 2:  # Need at least 2 points to draw a line
+                    for idx in range(len(lanes2d_pts2d[j])-1):
+                        pt1 = tuple(lanes2d_pts2d[j][idx][:2])
+                        pt2 = tuple(lanes2d_pts2d[j][idx+1][:2]) 
                         cv2.line(img, pt1, pt2, color, 1)  # Red color
                 cv2.putText(img, f"m-{idx}: 2D-{j} cost: {cost_matrix[i,j]:.2f}", pt, cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 128), 2)
 
@@ -76,19 +76,25 @@ def merge_type(tk_lanes: List[LaneLine], img3d_inst:IMG3D, pgt_lanes: List[LaneL
 
     # update the lane type 
     for i, j in matches:
-        tk_lanes[i]._line_type = pgt_lanes[j]._line_type
+        lanes3d[i]._line_type = lanes2d[j]._line_type
 
-    # Check if all tk_lanes have matches
+    # Check if all-near tk_lanes have matches
     matched_3d_indices = [i for i, j in matches]
-    for i in range(len(tk_lanes)):
+    for i in range(len(lanes3d)):
         if i not in matched_3d_indices:
-            return False, None, img if vis else None
+            # check if the lane is near enough, if it is far, skip it
+            pts3d = np.array(lanes3d[i].get_pts()).T
+            minx = np.min(pts3d[0])
+            if abs(minx) > 50:
+                lanes3d[i]._line_type = LaneLineType.UNKNOWN
+            else:
+                return False, None, img if vis else None
     
-    # update the lane type 
+    # update the lane type that matched
     for i, j in matches:
-        tk_lanes[i]._line_type = pgt_lanes[j]._line_type
+        lanes3d[i]._line_type = lanes2d[j]._line_type
 
-    return True, tk_lanes, img if vis else None
+    return True, lanes3d, img if vis else None
 
 
 def dist(line1, line2):
@@ -188,21 +194,21 @@ if __name__ == "__main__":
         if not os.path.exists(pgt2d_path):
             print(f"pgt2d_path {pgt2d_path} not exists")
             continue
-        tk_lanes = json.load(open(pgt3d_path, "r"))
-        tk_lanes = [LaneLine.from_dict(tk_lane) for tk_lane in tk_lanes]
-        pgt_lanes = json.load(open(pgt2d_path, "r"))
-        pgt_lanes = [LaneLine.from_dict(pgt_lane) for pgt_lane in pgt_lanes]
+        lanes3d = json.load(open(pgt3d_path, "r"))
+        lanes3d = [LaneLine.from_dict(lane) for lane in lanes3d]
+        lanes2d = json.load(open(pgt2d_path, "r"))
+        lanes2d = [LaneLine.from_dict(lane) for lane in lanes2d]
 
         img = cv2.imread(os.path.join(img_dir, os.path.basename(pgt3d_path).replace(".json", ".jpg")))
-        res, tk_lanes, vis_img = merge_type(tk_lanes, img3d_inst, pgt_lanes, vis=True, img=img)
+        res, lanes3d, vis_img = merge_type(lanes3d, lanes2d, img3d_inst, vis=True, img=img)
         if res:
             out_path = pgt3d_path.replace(pgt3d_dir, out_pgt3d_dir)
-            res = [tk_lane.to_dict() for tk_lane in tk_lanes]
+            res = [lane.to_dict() for lane in lanes3d]
             json.dump(res, open(out_path, "w"), indent=4)
             # print("merge success")
             success_num += 1
             matching_video_writer.write(vis_img)
-            vis_img = lane_visualizer.visualize_tk_lanes_multiimg([img], tk_lanes, [img3d_inst])
+            vis_img = lane_visualizer.visualize_tk_lanes_multiimg([img], lanes3d, [img3d_inst])
             vis_img = cv2.resize(vis_img, (1280, 720))
             refine_video_writer.write(vis_img)
 

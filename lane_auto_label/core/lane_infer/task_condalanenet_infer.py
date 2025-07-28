@@ -14,7 +14,6 @@ from tk_lane_infer.infer.condalanenet import condalanenet_v2
 from tk_lane_infer.infer.bevlanedet import BEVLaneDetector
 from trunk_lane_devkit.data_type import LaneLine, LinePt, LaneLineType
 from trunk_lane_devkit.visualizer import LaneVisualizer
-from lane_auto_label.core.lane_fusion.utils.utils import merge_type
 
 
 # 车道线类型映射
