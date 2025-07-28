@@ -181,12 +181,15 @@ class LaneFusionTask(task.Task):
                 with open(lane_file, "r") as f:
                     frame_lanes = json.load(f)
                     frame_lanes = [LaneLine.from_dict(lane) for lane in frame_lanes]
-                
+                if len(frame_lanes) == 0:
+                    continue
                 ts = int(os.path.splitext(os.path.basename(lane_file))[0])
-                
                 # 获取位姿
-                pose = pose_db.get(ts)
-                
+                try:
+                    pose = pose_db.get(ts)
+                except Exception as e:
+                    print(f"Error getting pose for {ts}: {e}")
+                    continue
                 if not pose.status:
                     continue
                 

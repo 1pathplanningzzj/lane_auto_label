@@ -70,9 +70,9 @@ def merge_type(tk_lanes: List[LaneLine], img3d_inst:IMG3D, pgt_lanes: List[LaneL
                         cv2.line(img, pt1, pt2, color, 1)  # Red color
                 cv2.putText(img, f"m-{idx}: 2D-{j} cost: {cost_matrix[i,j]:.2f}", pt, cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 128), 2)
 
-        # Display the image
-        cv2.imshow("Lane Matching", img)
-        cv2.waitKey(10)
+        # # Display the image
+        # cv2.imshow("Lane Matching", img)
+        # cv2.waitKey(10)
 
     # update the lane type 
     for i, j in matches:

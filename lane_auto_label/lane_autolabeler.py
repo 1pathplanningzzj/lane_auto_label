@@ -20,6 +20,7 @@ from taskflow.patterns import linear_flow as lf
 
 from lane_auto_label.core.lane_infer.task_condalanenet_infer import LaneDetectionTask
 from lane_auto_label.core.lane_fusion.task_fusion import LaneFusionTask
+from lane_auto_label.core.attr_fusion.task_attr_fusion import AttrFusionTask
 
 
 class AutoLabeler:
@@ -115,6 +116,12 @@ class AutoLabeler:
                 )
                 self.tasks.append((task_name, task, task_params))
                 
+            elif task_type == 'attr_fusion':
+                task = AttrFusionTask(
+                    name=f"attr_fusion_{task_name}"
+                )
+                self.tasks.append((task_name, task, task_params))
+                
             else:
                 self.logger.warning(f"未知的任务类型: {task_type}")
     
@@ -158,6 +165,8 @@ class AutoLabeler:
             # 直接执行任务，不使用TaskFlow
             results = []
             
+            self.logger.info(f"任务列表: {[task_name for task_name, _, _ in self.tasks]}")
+            
             for task_name, task_instance, task_params in self.tasks:
                 self.logger.info(f"执行任务: {task_name}")
                 
@@ -173,6 +182,15 @@ class AutoLabeler:
                     result = task_instance.execute(
                         scene_dir=scene_dir,
                         out_dir=out_dir,
+                        **task_params
+                    )
+                    results.append(result)
+                    
+                elif task_name == 'attr_fusion':
+                    # 属性融合任务
+                    scene_dir = dataset_dir
+                    result = task_instance.execute(
+                        scene_dir=scene_dir,
                         **task_params
                     )
                     results.append(result)
