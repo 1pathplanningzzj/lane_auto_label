@@ -107,7 +107,7 @@ def merge_type(lanes3d: List[LaneLine], lanes2d: List[LaneLine], img3d_inst:IMG3
         if i not in matched_3d_indices:
             # check if the lane is near enough, if it is far, skip it
             pts3d = np.array(lanes3d[i].get_pts()).T
-            minx = np.min(pts3d[0])
+            minx = np.min(pts3d[:, 0])
             if abs(minx) > 50:
                 lanes3d[i]._line_type = LaneLineType.UNKNOWN
             else:
