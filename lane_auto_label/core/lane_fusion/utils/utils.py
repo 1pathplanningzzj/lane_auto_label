@@ -50,7 +50,8 @@ def merge_type(lanes3d: List[LaneLine], lanes2d: List[LaneLine], img3d_inst:IMG3
         
         # Draw correspondence info from matches
         for idx, (i, j) in enumerate(matches):
-            color = (random.randint(0, 255), random.randint(0, 255), random.randint(0, 255))
+            color = (255, 0, 0)
+            # color = (random.randint(0, 255), random.randint(0, 255), random.randint(0, 255))
             # Draw text for projected 3D lane (green)
             if len(lanes3d_pts2d[i]) > 0:
                 pt = tuple(lanes3d_pts2d[i][0][:2])
@@ -69,6 +70,28 @@ def merge_type(lanes3d: List[LaneLine], lanes2d: List[LaneLine], img3d_inst:IMG3
                         pt2 = tuple(lanes2d_pts2d[j][idx+1][:2]) 
                         cv2.line(img, pt1, pt2, color, 1)  # Red color
                 cv2.putText(img, f"m-{idx}: 2D-{j} cost: {cost_matrix[i,j]:.2f}", pt, cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 128), 2)
+        if len(lanes3d) > 0:
+            for i in range(len(lanes3d)):
+                if i not in [i for i, j in matches]:
+                    color = (0, 0, 255)
+                    cv2.putText(img, f"3D-{i}", tuple(lanes3d_pts2d[i][0][:2]), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
+                    if len(lanes3d_pts2d[i]) >= 2:
+                        for idx in range(len(lanes3d_pts2d[i])-1):
+                            pt1 = tuple(lanes3d_pts2d[i][idx][:2])
+                            pt2 = tuple(lanes3d_pts2d[i][idx+1][:2])
+                            cv2.line(img, pt1, pt2, color, 1)
+                    cv2.putText(img, f"3D-{i}", tuple(lanes3d_pts2d[i][0][:2]), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
+        if len(lanes2d) > 0:
+            for j in range(len(lanes2d)):
+                if j not in [j for i, j in matches]:
+                    color = (0, 255, 0)
+                    cv2.putText(img, f"2D-{j}", tuple(lanes2d_pts2d[j][0][:2]), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
+                    if len(lanes2d_pts2d[j]) >= 2:
+                        for idx in range(len(lanes2d_pts2d[j])-1):
+                            pt1 = tuple(lanes2d_pts2d[j][idx][:2])
+                            pt2 = tuple(lanes2d_pts2d[j][idx+1][:2])
+                            cv2.line(img, pt1, pt2, color, 1)
+                    cv2.putText(img, f"2D-{j}", tuple(lanes2d_pts2d[j][0][:2]), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
 
         # # Display the image
         # cv2.imshow("Lane Matching", img)
