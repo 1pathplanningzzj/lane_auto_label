@@ -20,12 +20,12 @@ from lane_auto_label.core.lane_fusion.base_fusion_task import BaseLaneFusionTask
 
 class LaneFusionTask2D(BaseLaneFusionTask):
     """2D车道线融合任务，继承自BaseLaneFusionTask"""
-    filter_range_x_min = 0
-    filter_range_x_max = 30
-    filter_range_y_min = -20
-    filter_range_y_max = 20
-    filter_range_z_min = -5
-    filter_range_z_max = 5
+    front = 30
+    back = 0
+    left = 20
+    right = 20
+    up = 5
+    down = 0
 
     def get_lane_directory(self, scene_dir):
         """获取2D车道线数据目录"""
@@ -43,13 +43,12 @@ class LaneFusionTask2D(BaseLaneFusionTask):
         """
         # 查询点云数据
         pcd = pp_db.query_pc(ts, 
-                            left=self.filter_range_y_max, right=self.filter_range_y_min, 
-                            front=self.filter_range_x_max, back=self.filter_range_x_min, 
-                            up=self.filter_range_z_max, down=self.filter_range_z_min, 
+                            left=self.left, right=self.right, 
+                            front=self.front, back=self.back, 
+                            up=self.up, down=self.down, 
                             time_range=600)
-        pcd = pcd[pcd[:, 0] < self.filter_range_x_max]
         pcd = pcd[:, :4]
-        
+
         # 2D到3D转换
         lanes3d = trans2d_to_3d(lanes, pcd, img3d_inst)
 

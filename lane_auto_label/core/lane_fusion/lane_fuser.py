@@ -6,14 +6,13 @@ import numpy as np
 import cv2
 from tqdm import tqdm
 from scipy.spatial import KDTree
+from scipy.optimize import linear_sum_assignment
 
 from scipy.interpolate import splprep, splev
-from shapely.geometry import Polygon, LineString, Point
+from shapely.geometry import LineString
 from collections import defaultdict
 import matplotlib.pyplot as plt
-from mpl_toolkits.mplot3d import Axes3D
 from scipy.interpolate import splprep, splev, splint, interp1d
-from scipy.spatial.transform import Rotation
 
 from trajdb import PoseDB
 from img3d import IMG3D
@@ -108,6 +107,7 @@ class LaneFusionBase:
         img3d_pose = pack_img3d_params(pose)
         self.observations.append((img3d_pose, lane_lines))
         
+        # import pdb; pdb.set_trace()
         # 子类实现具体的预处理逻辑
         processed_lines = self._preprocess_lane_lines(lane_lines, img3d_pose)
         
@@ -150,43 +150,77 @@ class LaneFusionBase:
         # 计算当前检测点的范围边界
         bounds = self._calculate_search_bounds(global_lines, self.x_range, self.y_range, self.z_range)
         
-        # 处理每条新检测的车道线
-        for line in global_lines:
-            pts = np.array(line.get_pts()).T
+        # 计算全局匹配成本矩阵
+        cost_matrix = self._compute_matching_cost_matrix(global_lines)
+        
+        # 使用匈牙利算法进行全局最优匹配
+        if cost_matrix.size > 0:
+            try:
+                # 检查成本矩阵是否包含有效值
+                if np.all(np.isinf(cost_matrix)):
+                    print("警告: 成本矩阵中所有值都是无穷大，跳过匹配")
+                    # 直接添加所有新车道线
+                    for line in global_lines:
+                        self._add_new_line(line)
+                    return
+                
+                # 检查成本矩阵是否包含NaN值
+                if np.any(np.isnan(cost_matrix)):
+                    print("警告: 成本矩阵包含NaN值，跳过匹配")
+                    # 直接添加所有新车道线
+                    for line in global_lines:
+                        self._add_new_line(line)
+                    return
+                
+                row_indices, col_indices = linear_sum_assignment(cost_matrix)
+                
+                # 过滤匹配结果，只保留匹配度足够高的
+                matched_pairs = []
+                cost_threshold = self.distance_threshold * 2.0  # 可以根据需要调整
+                
+                for row_idx, col_idx in zip(row_indices, col_indices):
+                    cost = cost_matrix[row_idx, col_idx]
+                    if cost < cost_threshold and cost < np.inf:  # 成本越低表示匹配度越高
+                        matched_pairs.append((row_idx, col_idx, cost))
 
-            if pts.size == 0:
-                continue
+                # 按匹配度排序（成本越低越好）
+                matched_pairs.sort(key=lambda x: x[2])
                 
-            # 寻找所有匹配点
-            matched_indices = set()
-            for point in pts:
-                # 创建带有坐标权重缩放的查询点
-                weighted_point = [point[0]*self.x_weight, point[1]*self.y_weight, point[2] * self.z_weight]
-                dist, idx = self._constrained_search(kdtree, weighted_point, bounds)
-                if dist < self.distance_threshold:
-                    matched_indices.add(idx)
-            
-            # 如果没有任何点匹配，添加为新车道线
-            min_match_ratio = max(self.match_threshold, self.min_match_points / len(pts))
-            if len(matched_indices) < min_match_ratio * len(pts):
-                self._add_new_line(line)
-                continue
-            
-            # 尝试合并到现有车道线
-            merged = False
-            for lane_id, point_ids in self.lines.items():
-                # 检查是否有共同点
-                common = set(point_ids) & matched_indices
-                if len(common) < min_match_ratio * len(pts):  # 至少匹配5个点或20%的点
-                    continue
-                    
-                # 合并新点到现有车道线
-                self._merge_line(lane_id, line)
-                merged = True
-                break
+                # 执行匹配更新
+                used_new_lines = set()
+                used_existing_lines = set()
                 
-            # 如果没有找到匹配车道线，创建新车道线
-            if not merged:
+                for new_idx, existing_idx, cost in matched_pairs:
+                    if new_idx in used_new_lines or existing_idx in used_existing_lines:
+                        continue
+                        
+                    # 合并新车道线到现有车道线
+                    existing_lane_id = list(self.lines.keys())[existing_idx]
+                    self._merge_line(existing_lane_id, global_lines[new_idx])
+                    used_new_lines.add(new_idx)
+                    used_existing_lines.add(existing_idx)
+                
+                # 处理未匹配的新车道线
+                for i, line in enumerate(global_lines):
+                    if i not in used_new_lines:
+                        self._add_new_line(line)
+                        
+            except Exception as e:
+                print(f"匈牙利算法匹配失败: {e}")
+                print("成本矩阵形状:", cost_matrix.shape)
+                print("成本矩阵统计:", {
+                    'min': np.min(cost_matrix),
+                    'max': np.max(cost_matrix),
+                    'mean': np.mean(cost_matrix),
+                    'inf_count': np.sum(np.isinf(cost_matrix)),
+                    'nan_count': np.sum(np.isnan(cost_matrix))
+                })
+                # 发生错误时，直接添加所有新车道线
+                for line in global_lines:
+                    self._add_new_line(line)
+        else:
+            # 如果没有现有车道线，直接添加所有新车道线
+            for line in global_lines:
                 self._add_new_line(line)
 
     def _add_new_line(self, tk_line: LaneLine):
@@ -194,7 +228,6 @@ class LaneFusionBase:
         new_point_ids = []
         pts = np.array(tk_line.get_pts()).T
         if pts.size == 0:
-            print(1111)
             return
 
         for point in pts:
@@ -682,6 +715,114 @@ class LaneFusionBase:
                 y_min + y_range[0], y_max + y_range[1], 
                 z_min + z_range[0], z_max + z_range[1])
 
+    def _compute_matching_cost_matrix(self, global_lines: List[LaneLine]):
+        """
+        计算新车道线与现有车道线之间的匹配成本矩阵
+        
+        参数:
+        global_lines: 新检测的车道线列表
+        
+        返回:
+        cost_matrix: 成本矩阵，形状为 (len(global_lines), len(self.lines))
+        """
+        try:
+            if not global_lines or not self.lines:
+                return np.array([])
+            
+            num_new_lines = len(global_lines)
+            num_existing_lines = len(self.lines)
+            cost_matrix = np.full((num_new_lines, num_existing_lines), 1000.0, dtype=np.float32)
+            
+            # 遍历所有新车道线和现有车道线的组合
+            for new_idx, new_line in enumerate(global_lines):
+                new_pts = np.array(new_line.get_pts()).T
+                if new_pts.size == 0:
+                    continue
+                    
+                for existing_idx, (lane_id, point_ids) in enumerate(self.lines.items()):
+                    # 计算新车道线与现有车道线的匹配成本
+                    cost = self._compute_line_matching_cost(new_pts, point_ids)
+                    cost_matrix[new_idx, existing_idx] = cost
+            
+            # 打印所有的cost_matrix信息
+            # print(f"cost_matrix: {cost_matrix}")
+            # print(f"num_new_lines: {num_new_lines}, num_existing_lines: {num_existing_lines}")
+            return cost_matrix
+            
+        except Exception as e:
+            print(f"计算成本矩阵失败: {e}")
+            return np.array([])
+    
+    def _compute_line_matching_cost(self, new_pts: np.ndarray, existing_point_ids: List[int]):
+        """
+        计算单条新车道线与现有车道线的匹配成本
+        
+        参数:
+        new_pts: 新车道线的点集，形状为 (N, 3)
+        existing_point_ids: 现有车道线的点ID列表
+        
+        返回:
+        cost: 匹配成本，越小表示匹配度越高
+        """
+        try:
+            if len(new_pts) == 0 or len(existing_point_ids) == 0:
+                return 1000
+            
+            # 检查输入数据的有效性
+            if np.any(np.isnan(new_pts)) or np.any(np.isinf(new_pts)):
+                return 1000
+            
+            # 获取现有车道线的点坐标
+            existing_points = np.array([self.global_points[pid][:3] for pid in existing_point_ids])
+            
+            # 检查现有点数据的有效性
+            if np.any(np.isnan(existing_points)) or np.any(np.isinf(existing_points)):
+                return 1000
+            
+            # 为现有车道线的点构建KDTree
+            if len(existing_points) == 0:
+                return 1000
+                
+            # 应用权重缩放
+            weighted_existing_points = np.zeros_like(existing_points)
+            weighted_existing_points[:, 0] = existing_points[:, 0] * self.x_weight
+            weighted_existing_points[:, 1] = existing_points[:, 1] * self.y_weight
+            weighted_existing_points[:, 2] = existing_points[:, 2] * self.z_weight
+            
+            existing_kdtree = KDTree(weighted_existing_points)
+            
+            # 计算新车道线中每个点与现有车道线的匹配情况
+            matched_points = 0
+            total_distance = 0.0
+            
+            for point in new_pts:
+                # 创建带有坐标权重缩放的查询点
+                weighted_point = [point[0]*self.x_weight, point[1]*self.y_weight, point[2] * self.z_weight]
+                
+                # 在现有车道线的点中搜索最近点
+                dist, idx = existing_kdtree.query(weighted_point, k=1, distance_upper_bound=self.distance_threshold)
+                
+                if dist < self.distance_threshold and dist < np.inf:
+                    matched_points += 1
+                    total_distance += dist
+            
+            # 计算匹配比例
+            match_ratio = matched_points / len(new_pts)
+            
+            # 如果匹配点太少，返回无穷大成本
+            min_match_ratio = max(self.match_threshold, self.min_match_points / len(new_pts))
+            if match_ratio < min_match_ratio:
+                return 1000
+            
+            # 计算平均距离成本
+            avg_distance = total_distance / matched_points if matched_points > 0 else 1000
+            
+            return avg_distance
+            
+        except Exception as e:
+            print(f"计算匹配成本失败: {e}")
+            return 1000
+
     def _constrained_search(self, kdtree, query_point, bounds):
         """
         基于范围约束的KDTree搜索
@@ -694,18 +835,34 @@ class LaneFusionBase:
         返回:
         dist, idx: 距离和索引
         """
-        x, y, z = query_point
-        x_min, x_max, y_min, y_max, z_min, z_max = bounds
-        
-        # 检查查询点是否在预期范围内
-        if (x_min <= x <= x_max) and (y_min <= y <= y_max) and (z_min <= z <= z_max):
-            # 在范围内则使用标准阈值
-            dist, idx = kdtree.query(query_point, k=1, distance_upper_bound=self.distance_threshold)
-        else:
-            # 范围外则放宽阈值
-            dist, idx = kdtree.query(query_point, k=1, distance_upper_bound=2*self.distance_threshold)
-        
-        return dist, idx
+        try:
+            x, y, z = query_point
+            x_min, x_max, y_min, y_max, z_min, z_max = bounds
+            
+            # 检查输入参数的有效性
+            if np.any(np.isnan(query_point)) or np.any(np.isinf(query_point)):
+                return np.inf, 0
+            
+            if np.any(np.isnan(bounds)) or np.any(np.isinf(bounds)):
+                return np.inf, 0
+            
+            # 检查查询点是否在预期范围内
+            if (x_min <= x <= x_max) and (y_min <= y <= y_max) and (z_min <= z <= z_max):
+                # 在范围内则使用标准阈值
+                dist, idx = kdtree.query(query_point, k=1, distance_upper_bound=self.distance_threshold)
+            else:
+                # 范围外则放宽阈值
+                dist, idx = kdtree.query(query_point, k=1, distance_upper_bound=2*self.distance_threshold)
+            
+            # 检查返回值的有效性
+            if np.isnan(dist) or np.isinf(dist):
+                return np.inf, 0
+            
+            return dist, idx
+            
+        except Exception as e:
+            print(f"KDTree搜索失败: {e}")
+            return np.inf, 0
 
     def vis_static_map(self, lines):
         """可视化静态地图"""

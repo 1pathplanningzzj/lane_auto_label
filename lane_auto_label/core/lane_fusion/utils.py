@@ -105,13 +105,15 @@ def merge_type(lanes3d: List[LaneLine], lanes2d: List[LaneLine], img3d_inst:IMG3
     matched_3d_indices = [i for i, j in matches]
     for i in range(len(lanes3d)):
         if i not in matched_3d_indices:
-            # check if the lane is near enough, if it is far, skip it
-            pts3d = np.array(lanes3d[i].get_pts()).T
-            minx = np.min(pts3d[:, 0])
-            if abs(minx) > 50:
-                lanes3d[i]._line_type = LaneLineType.UNKNOWN
-            else:
-                return False, None, img if vis else None
+            lanes3d[i]._line_type = LaneLineType.UNKNOWN
+
+            # # check if the lane is near enough, if it is far, skip it
+            # pts3d = np.array(lanes3d[i].get_pts()).T
+            # minx = np.min(pts3d[:, 0])
+            # if abs(minx) > 50:
+            #     lanes3d[i]._line_type = LaneLineType.UNKNOWN
+            # else:
+            #     return False, None, img if vis else None
     
     # update the lane type that matched
     for i, j in matches:
@@ -161,13 +163,36 @@ def match_lane(lanes1, lanes2):
             cost_matrix[i,j] = dist(lane1, lane2)
     
     # 使用匈牙利算法进行匹配
-    row_ind, col_ind = linear_sum_assignment(cost_matrix)
-    
-    # 过滤掉距离过大的匹配
-    matches = []
-    for i, j in zip(row_ind, col_ind):
-        if cost_matrix[i,j] < 50:  # 距离阈值
-            matches.append((i,j))
+    try:
+        # 检查成本矩阵是否包含有效值
+        if np.all(np.isinf(cost_matrix)):
+            print("警告: 成本矩阵中所有值都是无穷大，跳过匹配")
+            return [], cost_matrix
+        
+        # 检查成本矩阵是否包含NaN值
+        if np.any(np.isnan(cost_matrix)):
+            print("警告: 成本矩阵包含NaN值，跳过匹配")
+            return [], cost_matrix
+        
+        row_ind, col_ind = linear_sum_assignment(cost_matrix)
+        
+        # 过滤掉距离过大的匹配
+        matches = []
+        for i, j in zip(row_ind, col_ind):
+            if cost_matrix[i,j] < 50:  # 距离阈值
+                matches.append((i,j))
+                
+    except Exception as e:
+        print(f"匈牙利算法匹配失败: {e}")
+        print("成本矩阵形状:", cost_matrix.shape)
+        print("成本矩阵统计:", {
+            'min': np.min(cost_matrix),
+            'max': np.max(cost_matrix),
+            'mean': np.mean(cost_matrix),
+            'inf_count': np.sum(np.isinf(cost_matrix)),
+            'nan_count': np.sum(np.isnan(cost_matrix))
+        })
+        return [], cost_matrix
             
     return matches, cost_matrix
     
@@ -264,11 +289,12 @@ def trans2d_to_3d(lane_lines: List[LaneLine], pcd: np.ndarray, img3d_inst: IMG3D
     # cv2.imshow("img", img)
     # cv2.waitKey(0)
 
-    for lane in lane_lines:
+    for i, lane in enumerate(lane_lines):
         pts2d = np.array(lane.get_pts()).T
 
         # Skip if no points
         if len(pts2d) == 0:
+            # print(f"车道线 {i}: 原始2D点数为0")
             continue
 
         # For each 2D lane point, find closest projected 3D point
@@ -287,7 +313,6 @@ def trans2d_to_3d(lane_lines: List[LaneLine], pcd: np.ndarray, img3d_inst: IMG3D
                 new_pts.append(new_pt)
                 
         # Update lane points with Z values
-        if len(new_pts) > 0:
-            lane._pts = new_pts
+        lane._pts = new_pts
 
     return lane_lines

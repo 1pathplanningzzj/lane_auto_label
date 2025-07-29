@@ -37,7 +37,7 @@ tasks:
     enabled: true
     type: "lane_fusion"
     params:
-      fusion_type: "3d"
+      fusion_type: "2d"
       optimize: true
       vis: true
       accumulate: 10
