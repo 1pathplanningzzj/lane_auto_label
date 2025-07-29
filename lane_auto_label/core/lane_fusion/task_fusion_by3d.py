@@ -13,12 +13,19 @@ from trunk_lane_devkit.utils import pack_img3d_params, \
 from trunk_lane_devkit.visualizer import LaneVisualizer
 from trunk_lane_devkit.data_type import LaneLine
 
+from lane_auto_label.core.lane_fusion.utils import filter_range
 from lane_auto_label.core.lane_fusion.lane_fuser import LaneFusionBase
 from lane_auto_label.core.lane_fusion.base_fusion_task import BaseLaneFusionTask
 
 
 class LaneFusionTask3D(BaseLaneFusionTask):
     """3D车道线融合任务，继承自BaseLaneFusionTask"""
+    filter_range_x_min = 10
+    filter_range_x_max = 40
+    filter_range_y_min = -20
+    filter_range_y_max = 20
+    filter_range_z_min = -5
+    filter_range_z_max = 5
 
     def get_lane_directory(self, scene_dir):
         """获取3D车道线数据目录"""
@@ -32,7 +39,12 @@ class LaneFusionTask3D(BaseLaneFusionTask):
         pp_db: 点云数据库
         img3d_inst: img3d
         """
-        return lanes
+        # clip range 
+        res_lanes=filter_range(lanes, 
+                                x_min=self.filter_range_x_min, x_max=self.filter_range_x_max, 
+                                y_min=self.filter_range_y_min, y_max=self.filter_range_y_max, 
+                                z_min=self.filter_range_z_min, z_max=self.filter_range_z_max)
+        return res_lanes
 
 
 if __name__ == "__main__":

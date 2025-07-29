@@ -155,7 +155,6 @@ class LaneFusionBase:
             pts = np.array(line.get_pts()).T
 
             if pts.size == 0:
-                print(2222)
                 continue
                 
             # 寻找所有匹配点
@@ -678,7 +677,7 @@ class LaneFusionBase:
         x_min, x_max = all_points[:, 0].min(), all_points[:, 0].max()
         y_min, y_max = all_points[:, 1].min(), all_points[:, 1].max()
         z_min, z_max = all_points[:, 2].min(), all_points[:, 2].max()
-        
+
         return (x_min + x_range[0], x_max + x_range[1], 
                 y_min + y_range[0], y_max + y_range[1], 
                 z_min + z_range[0], z_max + z_range[1])
