@@ -239,3 +239,55 @@ if __name__ == "__main__":
             print("merge failed")
     matching_video_writer.release()
     print(f"success_num: {success_num}/{len(files)}")
+
+
+def trans2d_to_3d(lane_lines: List[LaneLine], pcd: np.ndarray, img3d_inst: IMG3D):
+    """将2D车道线转换为3D车道线"""
+    # Project 3D points to 2D image plane
+    pts3d = pcd[:, :3]  # N x 3 points
+
+    pts3d_cam = img3d_inst.car2cam(pts3d)
+    pts3d_img, mask = img3d_inst.cam2img(pts3d_cam)
+    in_img = pts3d_img[:, 0] > 0 
+    in_img = np.logical_and(in_img, pts3d_img[:, 0] < img3d_inst.cam_info['IMG_W'])
+    in_img = np.logical_and(in_img, pts3d_img[:, 1] > 0)
+    in_img = np.logical_and(in_img, pts3d_img[:, 1] < img3d_inst.cam_info['IMG_H'])
+    mask = np.logical_and(mask, in_img)
+    pts3d = pts3d[mask]
+    pts3d_img = pts3d_img[mask]
+    pts3d_img = pts3d_img.astype(np.int32)
+
+    # # debug show 
+    # img = np.ones((img3d_inst.cam_info['IMG_H'], img3d_inst.cam_info['IMG_W'], 3)) * 255
+    # for pt in pts3d_img:
+    #     img[pt[1], pt[0]] = 0
+    # cv2.imshow("img", img)
+    # cv2.waitKey(0)
+
+    for lane in lane_lines:
+        pts2d = np.array(lane.get_pts()).T
+
+        # Skip if no points
+        if len(pts2d) == 0:
+            continue
+
+        # For each 2D lane point, find closest projected 3D point
+        new_pts = []
+        for idx, pt2d in enumerate(pts2d):
+            # Calculate distances to all 3D points
+            dists = np.sqrt(np.sum((pts3d_img[:, :2] - pt2d[:2][None, :])**2, axis=1))
+            
+            # Find closest point within threshold
+            min_idx = np.argmin(dists)
+            min_dist = dists[min_idx]
+            
+            if min_dist < 10: # Distance threshold, unit pixel
+                # Use 3D point Z value
+                new_pt = LinePt(pts3d[min_idx, 0], pts3d[min_idx, 1], pts3d[min_idx, 2])
+                new_pts.append(new_pt)
+                
+        # Update lane points with Z values
+        if len(new_pts) > 0:
+            lane._pts = new_pts
+
+    return lane_lines

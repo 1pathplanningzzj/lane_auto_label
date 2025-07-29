@@ -5,9 +5,7 @@ import cv2
 from taskflow import task
 from tqdm import tqdm
 
-from lane_auto_label.core.lane_fusion.lane_fuser_by3d import IMG3D
-from lane_auto_label.core.lane_fusion.utils.utils import merge_type
-from lane_auto_label.core.lane_fusion.lane_fuser_by3d import LaneLine
+from lane_auto_label.core.lane_fusion.utils import merge_type
 
 from trunk_lane_devkit.visualizer import LaneVisualizer
 
