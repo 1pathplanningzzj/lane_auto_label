@@ -10,9 +10,9 @@ pipeline:
 tasks:
   # 2D车道线推理任务
   lane_inference_2d:
-    name: "LaneDetectionTask"
+    name: "CondaLaneDetectionTask"
     enabled: true
-    type: "lane_infer"
+    type: "condalane_infer"
     params:
       model_path: "/home/cjs/trunk_ws/tools/model_tools/tk_lane_infer/tk_lane_infer/models/condalanenet_baseline.onnx"
       img_topic: "camera11_0_compressed"
@@ -37,6 +37,7 @@ tasks:
     enabled: true
     type: "lane_fusion"
     params:
+      fusion_type: "3d"
       optimize: true
       vis: true
       accumulate: 10

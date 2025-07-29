@@ -6,6 +6,7 @@
 
 import os
 import sys
+from PIL.ImageFile import raise_oserror
 import yaml
 import logging
 from typing import Dict, List, Any, Optional
@@ -18,9 +19,9 @@ from taskflow import engines
 from taskflow import task
 from taskflow.patterns import linear_flow as lf
 
-from lane_auto_label.core.lane_infer.task_condalanenet_infer import LaneDetectionTask
+from lane_auto_label.core.lane_infer.task_condalanenet_infer import CondaLaneDetectionTask
 from lane_auto_label.core.lane_infer.task_bevlanedet_infer import BEVLaneDetectionTask
-from lane_auto_label.core.lane_fusion.task_fusion import LaneFusionTask
+from lane_auto_label.core.lane_fusion.fusion_task_factory import LaneFusionTaskFactory
 from lane_auto_label.core.attr_fusion.task_attr_fusion import AttrFusionTask
 
 
@@ -98,8 +99,8 @@ class AutoLabeler:
             task_type = task_config.get('type')
             task_params = task_config.get('params', {})
             
-            if task_type == 'lane_infer':
-                task = LaneDetectionTask(
+            if task_type == 'condalane_infer':
+                task = CondaLaneDetectionTask(
                     model_path=task_params.get('model_path'),
                     img_topic=task_params.get('img_topic', 'camera11_0_compressed'),
                     name=f"lane_inference_{task_name}"
@@ -116,7 +117,10 @@ class AutoLabeler:
                 self.tasks.append((task_name, task, task_params))
                 
             elif task_type == 'lane_fusion':
-                task = LaneFusionTask(
+                # 使用工厂模式创建融合任务
+                fusion_type = task_params.get('fusion_type')
+                task = LaneFusionTaskFactory.create_task(
+                    task_type=fusion_type,
                     name=f"lane_fusion_{task_name}",
                     optimize=task_params.get('optimize', True),
                     vis=task_params.get('vis', True),

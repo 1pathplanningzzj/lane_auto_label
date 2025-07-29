@@ -5,9 +5,11 @@ import cv2
 from taskflow import task
 from tqdm import tqdm
 
-from lane_auto_label.core.lane_fusion.utils import merge_type
-
+from img3d import IMG3D
+from trunk_lane_devkit.data_type import LaneLine
 from trunk_lane_devkit.visualizer import LaneVisualizer
+
+from lane_auto_label.core.lane_fusion.utils import merge_type
 
 
 class AttrFusionTask(task.Task):

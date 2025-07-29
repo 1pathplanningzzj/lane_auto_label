@@ -38,13 +38,13 @@ def save_result(result_path, xs, ys, lane_types, num):
         f.write(json.dumps(res, indent=4))
 
 
-class LaneDetectionTask(task.Task):
+class CondaLaneDetectionTask(task.Task):
     """
         车道线检测任务
         基于dataset进行推理
     """
     def __init__(self, model_path: str, img_topic: str = "camera11_0_compressed", **kwargs):
-        super(LaneDetectionTask, self).__init__(**kwargs)
+        super(CondaLaneDetectionTask, self).__init__(**kwargs)
         self.model_path = model_path
         self.img_topic = img_topic
     
@@ -86,7 +86,7 @@ class LaneDetectionTask(task.Task):
             print(f"开始处理 {len(img_files)} 张图片...")
             
             # 逐张图片进行推理
-            for img_name in tqdm(img_files, desc="车道线检测进度"):
+            for img_name in tqdm(img_files, desc="CondaLaneNet车道线检测进度"):
                 abs_img_path = os.path.join(img_dir, img_name)
                 
                 # 读取并预处理图片
@@ -134,7 +134,7 @@ if __name__ == "__main__":
     dataset_dir = "/mnt/disk2T/process/auto_label/0722/TAD_front_lidar_2025-07-01-10-04-26_18_all.bag"
     
     # 创建任务实例
-    lane_detection_task = LaneDetectionTask(model_path=model_path)
+    lane_detection_task = CondaLaneDetectionTask(model_path=model_path)
     
     # 执行任务
     result = lane_detection_task.execute(dataset_dir=dataset_dir)
