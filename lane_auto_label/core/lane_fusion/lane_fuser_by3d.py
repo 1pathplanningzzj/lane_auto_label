@@ -15,9 +15,6 @@ from mpl_toolkits.mplot3d import Axes3D
 from scipy.interpolate import splprep, splev, splint, interp1d
 from scipy.spatial.transform import Rotation
 
-from trajdb import PoseDB
-from ppdb import PPDB
-from img3d import IMG3D
 from trunk_lane_devkit import LaneLine, LinePt
 from trunk_lane_devkit.utils import pack_img3d_params, \
     transform_laneline_points_to_local, transform_laneline_points_to_global
@@ -96,23 +93,23 @@ class LaneFusion:
 
     def add_frame(self, lane_lines, pose):
         """
-        添加新一帧的检测结果和位姿
+        添加新一帧的3D车道线检测结果和位姿
         
         参数:
-        lane_lines: 当前帧检测到的车道线列表
+        lane_lines: 当前帧检测到的3D车道线列表 (LaneLine对象，包含3D坐标)
         pose: 字典格式的位姿信息，包含x, y, z等字段
         """
         # 存储当前帧观测
         img3d_pose = pack_img3d_params(pose)
         self.observations.append((img3d_pose, lane_lines))
         
-        # 将当前帧的点变换到全局坐标系
+        # 将当前帧的3D点变换到全局坐标系
         global_lines = []
         for tk_line in lane_lines:
             # 变换到全局坐标
             global_line = transform_laneline_points_to_global(img3d_pose, tk_line)
             global_lines.append(global_line)
-        # 融合当前帧检测到的车道线
+        # 融合当前帧检测到的3D车道线
         self._fuse_frame(global_lines, pose)
 
     def _fuse_frame(self, global_lines: List[LaneLine], global_pose):
@@ -780,150 +777,27 @@ class LaneFusion:
         return np.array(new_line)
 
     def vis_static_map_on_img(self, lines, scene_dir, time_range=None, vis_window=False):
-        """可视化静态地图和pose - 在图像上显示投影"""
+        """可视化静态地图 - 简化版本，直接处理3D车道线数据"""
         # transform to tk lanes 
         tk_lanes = []
         for line in lines:
             pts = []
-            # line = self.interp_line3d(line)
             for i in range(len(line)):
                 pts.append(LinePt(line[i][0], line[i][1], line[i][2]))
             tk_lanes.append(LaneLine(
                 pts=pts,
             ))
 
-        # img_dir
-        img_dir = os.path.join(scene_dir, "img/camera11_0_compressed")
-        img_files = sorted([os.path.join(img_dir, f) for f in os.listdir(img_dir) if f.endswith(".jpg")])
-
-        # pose_db
-        pose_db_path = os.path.join(scene_dir, "reconstruction/posedb")
-        pose_db = PoseDB(pose_db_path)
-
-        calib_file = os.path.join(scene_dir, "calibs/camera11_0_compressed.json")
-        calib_img3d = IMG3D(json.load(open(calib_file, "r")))
-
+        # 保存3D车道线数据到JSON文件
         pgt_dir = os.path.join(scene_dir, "lane_autolabel/trunk_label_ld_3d")
         os.makedirs(pgt_dir, exist_ok=True)
+        
+        # 保存融合后的3D车道线数据
+        output_file = os.path.join(pgt_dir, "fused_3d_lanes.json")
+        res = [line.to_dict() for line in tk_lanes]
+        with open(output_file, "w") as f:
+            json.dump(res, f, indent=4)
+        
+        print(f"已保存融合后的3D车道线数据到: {output_file}")
+        print(f"共融合了 {len(tk_lanes)} 条3D车道线")
 
-        visualizer = LaneVisualizer()
-
-        video_writer = cv2.VideoWriter(os.path.join(scene_dir, f"lane_autolabel/trunk_label_ld_3d_{time_range[0]}_{time_range[1]}.mp4"), cv2.VideoWriter_fourcc(*"mp4v"), 10, (1280, 720))
-        out_vis_dir = os.path.join(scene_dir, "lane_autolabel/trunk_label_ld_3d_vis")
-        os.makedirs(out_vis_dir, exist_ok=True)
-
-        if time_range is not None:
-            img_files = [img_file for img_file in img_files if int(os.path.splitext(os.path.basename(img_file))[0]) >= time_range[0] and int(os.path.splitext(os.path.basename(img_file))[0]) <= time_range[1]]
-
-        for img_file in tqdm(img_files, desc="generate frame gt"):  # 限制显示的帧数
-            img = cv2.imread(img_file)
-            img = calib_img3d.img_remap(img)
-            # 获取pose
-            ts = int(os.path.splitext(os.path.basename(img_file))[0])
-            pose = pose_db.get(ts)
-            if not pose.status:
-                continue
-                
-            pose_img3d = pack_img3d_params(pose.data)
-            # 转换到当前相机坐标系
-            tmp_tk_lanes = [transform_laneline_points_to_local(pose_img3d, lane) for lane in tk_lanes]
-            # 过滤掉不在视野范围内的车道线
-            tmp_tk_lanes = filter_range(tmp_tk_lanes, x_min=-30, x_max=150, y_min=-10, y_max=10, z_min=-5, z_max=5)
-            tmp_tk_lanes_res = []
-            for idx in range(len(tmp_tk_lanes)):
-                pts = np.array(tmp_tk_lanes[idx].get_pts()).T
-                pts = pts[pts[:, 0].argsort()]  # 按X坐标排序
-
-                # 跳过点数不足的情况
-                if len(pts) < 2:
-                    continue
-
-                # 提取X、Y、Z坐标
-                x = pts[:, 0]
-                y = pts[:, 1]
-                z = pts[:, 2]
-
-                # 3次多项式拟合（Y = f(X), Z = f(X)）
-                degree = 3
-                coeffs_y = np.polyfit(x, y, degree)
-                coeffs_z = np.polyfit(x, z, degree)
-
-                # 生成新的X坐标（2米间隔）
-                x_min, x_max = x.min(), x.max()
-                x_new = np.arange(x_min, x_max, 2.0)
-
-                # 计算拟合后的Y和Z值
-                y_new = np.polyval(coeffs_y, x_new)
-                z_new = np.polyval(coeffs_z, x_new)
-
-                # 生成插值点
-                interp_pts = [LinePt(x, y, z) for x, y, z in zip(x_new, y_new, z_new)]
-                if len(interp_pts) > 0:
-                    tmp_tk_lanes[idx]._pts = interp_pts
-                    tmp_tk_lanes_res.append(tmp_tk_lanes[idx])
-            
-            lane_res = visualizer.visualize_tk_lanes_multiimg([img], tmp_tk_lanes_res, [calib_img3d])
-            if vis_window:
-                cv2.imshow("lane_res", lane_res)
-                cv2.waitKey(1)
-            lane_res = cv2.resize(lane_res, (1280, 720))
-            video_writer.write(lane_res)
-            cv2.imwrite(os.path.join(out_vis_dir, os.path.basename(img_file)), lane_res)
-
-            # tmp save json 
-            pgt_type_path = os.path.join(pgt_dir, os.path.basename(img_file).replace(".jpg", ".json"))
-            res = [line.to_dict() for line in tmp_tk_lanes_res]
-            with open(pgt_type_path, "w") as f:
-                json.dump(res, f, indent=4)
-
-
-def trans2d_to_3d(lane_lines: List[LaneLine], pcd: np.ndarray, img3d_inst: IMG3D):
-    """将2D车道线转换为3D车道线"""
-    # Project 3D points to 2D image plane
-    pts3d = pcd[:, :3]  # N x 3 points
-
-    pts3d_cam = img3d_inst.car2cam(pts3d)
-    pts3d_img, mask = img3d_inst.cam2img(pts3d_cam)
-    in_img = pts3d_img[:, 0] > 0 
-    in_img = np.logical_and(in_img, pts3d_img[:, 0] < img3d_inst.cam_info['IMG_W'])
-    in_img = np.logical_and(in_img, pts3d_img[:, 1] > 0)
-    in_img = np.logical_and(in_img, pts3d_img[:, 1] < img3d_inst.cam_info['IMG_H'])
-    mask = np.logical_and(mask, in_img)
-    pts3d = pts3d[mask]
-    pts3d_img = pts3d_img[mask]
-    pts3d_img = pts3d_img.astype(np.int32)
-
-    # # debug show 
-    # img = np.ones((img3d_inst.cam_info['IMG_H'], img3d_inst.cam_info['IMG_W'], 3)) * 255
-    # for pt in pts3d_img:
-    #     img[pt[1], pt[0]] = 0
-    # cv2.imshow("img", img)
-    # cv2.waitKey(0)
-
-    for lane in lane_lines:
-        pts2d = np.array(lane.get_pts()).T
-
-        # Skip if no points
-        if len(pts2d) == 0:
-            continue
-
-        # For each 2D lane point, find closest projected 3D point
-        new_pts = []
-        for idx, pt2d in enumerate(pts2d):
-            # Calculate distances to all 3D points
-            dists = np.sqrt(np.sum((pts3d_img[:, :2] - pt2d[:2][None, :])**2, axis=1))
-            
-            # Find closest point within threshold
-            min_idx = np.argmin(dists)
-            min_dist = dists[min_idx]
-            
-            if min_dist < 10: # Distance threshold, unit pixel
-                # Use 3D point Z value
-                new_pt = LinePt(pts3d[min_idx, 0], pts3d[min_idx, 1], pts3d[min_idx, 2])
-                new_pts.append(new_pt)
-                
-        # Update lane points with Z values
-        if len(new_pts) > 0:
-            lane._pts = new_pts
-
-    return lane_lines
