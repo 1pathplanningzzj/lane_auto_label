@@ -4,7 +4,6 @@ import os
 import cv2
 import json
 import yaml
-import torch
 import gc
 from typing import Dict, List, Any, Optional
 from tqdm import tqdm
@@ -49,13 +48,6 @@ class BEVLaneDetectionTask(task.Task):
     def _initialize_detector(self):
         """初始化BEVLaneDetector"""
         try:
-            if torch.cuda.is_available():
-                torch.cuda.set_device(self.device_id)
-                torch.cuda.empty_cache()
-                torch.cuda.synchronize()
-                print(f"使用GPU {self.device_id} 进行推理")
-            else:
-                print("使用CPU进行推理")
             
             self.detector = BEVLaneDetector(self.configs, device_id=self.device_id)
             print("BEVLaneDetector初始化成功")
@@ -140,10 +132,10 @@ class BEVLaneDetectionTask(task.Task):
                     if 'pred_lanes' in locals() and pred_lanes is not None:
                         del pred_lanes
                     
-                    # 强制清理GPU内存
-                    if torch.cuda.is_available():
-                        torch.cuda.empty_cache()
-                        torch.cuda.synchronize()
+                    # # 强制清理GPU内存
+                    # if torch.cuda.is_available():
+                    #     torch.cuda.empty_cache()
+                    #     torch.cuda.synchronize()
                     gc.collect()
                     
                 except Exception as e:
@@ -167,10 +159,10 @@ class BEVLaneDetectionTask(task.Task):
         except Exception as e:
             raise Exception(f"BEV车道线检测失败: {e}")
         finally:
-            # 确保在任务结束时清理资源
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
-                torch.cuda.synchronize()
+            # # 确保在任务结束时清理资源
+            # if torch.cuda.is_available():
+            #     torch.cuda.empty_cache()
+            #     torch.cuda.synchronize()
             gc.collect()
 
 

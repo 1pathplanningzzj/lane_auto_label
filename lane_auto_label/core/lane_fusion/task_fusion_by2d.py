@@ -20,7 +20,7 @@ from lane_auto_label.core.lane_fusion.base_fusion_task import BaseLaneFusionTask
 
 class LaneFusionTask2D(BaseLaneFusionTask):
     """2D车道线融合任务，继承自BaseLaneFusionTask"""
-    front = 30
+    front = 45
     back = 0
     left = 20
     right = 20

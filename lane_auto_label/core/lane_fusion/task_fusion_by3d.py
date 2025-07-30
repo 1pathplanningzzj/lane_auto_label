@@ -20,7 +20,7 @@ from lane_auto_label.core.lane_fusion.base_fusion_task import BaseLaneFusionTask
 
 class LaneFusionTask3D(BaseLaneFusionTask):
     """3D车道线融合任务，继承自BaseLaneFusionTask"""
-    filter_range_x_min = 10
+    filter_range_x_min = 0
     filter_range_x_max = 40
     filter_range_y_min = -20
     filter_range_y_max = 20

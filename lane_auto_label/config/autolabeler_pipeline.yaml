@@ -37,26 +37,34 @@ tasks:
     enabled: true
     type: "lane_fusion"
     params:
-      fusion_type: "2d"
+      fusion_type: "3d"
       optimize: true
       vis: true
       accumulate: 10
-      distance_threshold: 1.5
+      distance_threshold: 1.0
       # weight for coordinate xyz while kdtree fusing
       x_weight: 0.5
-      y_weight: 2.0
+      y_weight: 1.0
       z_weight: 0.5
       # roi cut for kdtree search
-      x_range: [-20, 50]
+      x_range: [25, 40]
       y_range: [-50, 50]
       z_range: [-5, 5]
       match_threshold: 0.2
       min_match_points: 5
-
-      frame_step: 2
+      # 距离计算参数
+      distance_calc_type: "percent_chamfer"  # "hausdorff", "percent_chamfer"
+      distance_percentage: 0.8  # 百分比Chamfer距离的百分比参数
+      overlap_threshold: 0.5  # 重叠度计算阈值
+      cost_weight: 0.5  # 综合成本权重
+      frame_step: 1
       output_dir: "lane_autolabel"
       time_clips: [[0.0, 0.25], [0.2, 0.5], [0.45, 0.75], [0.7, 1.0]]
-
+      # 调试参数
+      debug_mode: true  # 是否启用调试输出
+      print_cost_matrix: true  # 是否打印成本矩阵
+      print_matching_details: true  # 是否打印匹配详情
+      
   # 属性融合任务
   attr_fusion:
     name: "AttrFusionTask"

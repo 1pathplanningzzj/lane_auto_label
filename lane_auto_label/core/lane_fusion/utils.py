@@ -11,13 +11,98 @@ from scipy.optimize import linear_sum_assignment
 from trunk_lane_devkit.visualizer import LaneVisualizer
 
 
-def distance(line1, line2, type=""):
+def distance(line1, line2, type="hausdorff", percentage=0.8):
     """
     计算两条线之间的距离
+    支持2D和3D点集，使用Hausdorff距离或百分比Chamfer距离
     """
-    line1 = LineString(line1)
-    line2 = LineString(line2)
-    return line1.distance(line2)
+    line1 = np.asarray(line1)
+    line2 = np.asarray(line2)
+    if len(line1) == 0 or len(line2) == 0:
+        return float('inf')
+    if line1.shape[1] == 3 and line2.shape[1] == 3:
+        line1_2d = line1[:, :2]
+        line2_2d = line2[:, :2]
+    else:
+        line1_2d = line1
+        line2_2d = line2
+    try:
+        if type == "percent_chamfer":
+            return percent_chamfer_distance(line1_2d, line2_2d, percentage)
+        else:
+            return hausdorff_distance(line1_2d, line2_2d)
+    except Exception as e:
+        print(f"计算距离时出错: {e}")
+        return float('inf')
+
+# 计算重叠度
+def calculate_overlap(set1, set2, threshold=0.5):
+    """计算两个点集的重叠度"""
+    overlap_count = 0
+    for point in set1:
+        distances = np.linalg.norm(set2 - point, axis=1)
+        if np.min(distances) < threshold:
+            overlap_count += 1
+    return overlap_count / len(set1) if len(set1) > 0 else 0
+
+
+def hausdorff_distance(set1, set2):
+    """计算两个点集之间的Hausdorff距离"""
+    min_distances_1_to_2 = []
+    for point in set1:
+        distances = np.linalg.norm(set2 - point, axis=1)
+        min_distances_1_to_2.append(np.min(distances))
+    
+    min_distances_2_to_1 = []
+    for point in set2:
+        distances = np.linalg.norm(set1 - point, axis=1)
+        min_distances_2_to_1.append(np.min(distances))
+    
+    return max(np.max(min_distances_1_to_2), np.max(min_distances_2_to_1))
+
+
+def percent_chamfer_distance(set1, set2, percentage=0.8):
+    """
+    计算两个点集之间的百分比Chamfer距离
+    
+    参数:
+    set1: 第一个点集
+    set2: 第二个点集  
+    percentage: 百分比，默认0.8，表示选取前80%的最小距离
+    
+    返回:
+    distance: 百分比Chamfer距离
+    """
+    if len(set1) == 0 or len(set2) == 0:
+        return float('inf')
+    
+    # 计算set1中每个点到set2中所有点的距离，取最小值
+    min_distances_1_to_2 = []
+    for point in set1:
+        distances = np.linalg.norm(set2 - point, axis=1)
+        min_distances_1_to_2.append(np.min(distances))
+    
+    # 计算set2中每个点到set1中所有点的距离，取最小值
+    min_distances_2_to_1 = []
+    for point in set2:
+        distances = np.linalg.norm(set1 - point, axis=1)
+        min_distances_2_to_1.append(np.min(distances))
+    
+    # 对距离进行排序，选取前percentage%的最小距离
+    min_distances_1_to_2.sort()
+    min_distances_2_to_1.sort()
+    
+    # 计算选取的数量
+    num_1 = max(1, int(len(min_distances_1_to_2) * percentage))
+    num_2 = max(1, int(len(min_distances_2_to_1) * percentage))
+    
+    # 计算平均距离
+    avg_dist_1_to_2 = np.mean(min_distances_1_to_2[:num_1])
+    avg_dist_2_to_1 = np.mean(min_distances_2_to_1[:num_2])
+    
+    # 返回两个方向的平均距离
+    return (avg_dist_1_to_2 + avg_dist_2_to_1) / 2.0
+
 
 def merge_type(lanes3d: List[LaneLine], lanes2d: List[LaneLine], img3d_inst:IMG3D, vis=False, img=None):
     """
@@ -205,6 +290,7 @@ def filter_range(lane_lines: List[LaneLine],
                     z_min: float = -1,
                     z_max: float = 1) -> List[LaneLine]:
     """过滤掉不在视野范围内的车道线"""
+    res_lane_lines = []
     for idx, lane_line in enumerate(lane_lines):
         pts = np.array(lane_line.get_pts()).T
         if pts.size == 0:
@@ -215,8 +301,10 @@ def filter_range(lane_lines: List[LaneLine],
                         (pts[:, 2] > z_min) & (pts[:, 2] < z_max)
         valid_pts = pts[valid_mask]
         lane_lines[idx]._pts = [LinePt(x, y, z) for x, y, z in zip(valid_pts[:, 0], valid_pts[:, 1], valid_pts[:, 2])]
-    
-    return lane_lines
+        if len(valid_pts)==0:
+            continue
+        res_lane_lines.append(lane_lines[idx])
+    return res_lane_lines
 
 
 if __name__ == "__main__":

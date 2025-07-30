@@ -21,7 +21,7 @@ from trunk_lane_devkit.utils import pack_img3d_params, \
     transform_laneline_points_to_local, transform_laneline_points_to_global
 from trunk_lane_devkit.visualizer import LaneVisualizer
 
-from lane_auto_label.core.lane_fusion.utils import filter_range
+from lane_auto_label.core.lane_fusion.utils import filter_range, distance, calculate_overlap
 
 
 class LaneFusionBase:
@@ -46,6 +46,15 @@ class LaneFusionBase:
                  z_range=[-5, 5],
                  match_threshold=0.2,
                  min_match_points=5,
+                 # 距离计算参数
+                 distance_calc_type="hausdorff",
+                 overlap_threshold=0.5,
+                 cost_weight=0.5,
+                 distance_percentage=0.8,
+                 # 调试参数
+                 debug_mode=False,
+                 print_cost_matrix=False,
+                 print_matching_details=False,
                  ):
         """
         初始化车道线融合器基类
@@ -80,6 +89,32 @@ class LaneFusionBase:
         self.match_threshold = match_threshold
         self.min_match_points = min_match_points
         
+        # 距离计算参数
+        self.distance_calc_type = distance_calc_type
+        self.overlap_threshold = overlap_threshold
+        self.cost_weight = cost_weight
+        self.distance_percentage = distance_percentage
+        
+        # 调试参数
+        self.debug_mode = debug_mode
+        self.print_cost_matrix = print_cost_matrix
+        self.print_matching_details = print_matching_details
+        
+        # 打印初始化确认
+        print(f"=== LaneFusionBase 初始化确认 ===")
+        print(f"  debug_mode: {self.debug_mode}")
+        print(f"  print_cost_matrix: {self.print_cost_matrix}")
+        print(f"  print_matching_details: {self.print_matching_details}")
+        print(f"  distance_calc_type: {self.distance_calc_type}")
+        print(f"  distance_percentage: {self.distance_percentage}")
+        print(f"  overlap_threshold: {self.overlap_threshold}")
+        print(f"  cost_weight: {self.cost_weight}")
+        print(f"  distance_threshold: {self.distance_threshold}")
+        print(f"  accumulation_threshold: {self.accumulation_threshold}")
+        print(f"  x_weight: {self.x_weight}")
+        print(f"  y_weight: {self.y_weight}")
+        print(f"  z_weight: {self.z_weight}")
+        print(f"=====================================")
         # 存储融合状态的核心数据结构
         self.global_points = {}          # 点ID -> (x, y, z, count)
         self.lines = defaultdict(list)   # 车道线ID -> [有序点ID列表]
@@ -151,10 +186,16 @@ class LaneFusionBase:
         bounds = self._calculate_search_bounds(global_lines, self.x_range, self.y_range, self.z_range)
         
         # 计算全局匹配成本矩阵
-        cost_matrix = self._compute_matching_cost_matrix(global_lines)
+        cost_matrix = self._compute_matching_cost_matrix(global_lines, bounds)
         
         # 使用匈牙利算法进行全局最优匹配
-        if cost_matrix.size > 0:
+        # print(f"=== 匈牙利算法匹配检查 ===")
+        # print(f"  cost_matrix.size: {cost_matrix.size}")
+        # print(f"  cost_matrix.shape: {cost_matrix.shape}")
+        print(f"  len(global_lines): {len(global_lines)}")
+        print(f"  len(self.lines): {len(self.lines)}")
+        
+        if cost_matrix.size > 0 and cost_matrix.shape[0] > 0 and cost_matrix.shape[1] > 0:
             try:
                 # 检查成本矩阵是否包含有效值
                 if np.all(np.isinf(cost_matrix)):
@@ -172,11 +213,17 @@ class LaneFusionBase:
                         self._add_new_line(line)
                     return
                 
+                print(f"  开始匈牙利算法匹配...")
                 row_indices, col_indices = linear_sum_assignment(cost_matrix)
                 
                 # 过滤匹配结果，只保留匹配度足够高的
                 matched_pairs = []
                 cost_threshold = self.distance_threshold * 2.0  # 可以根据需要调整
+                # print(f"=== 匈牙利算法匹配 ===")
+                # print(f"  cost_threshold: {cost_threshold}")
+                # print(f"  distance_threshold: {self.distance_threshold}")
+                # print(f"  print_matching_details: {self.print_matching_details}")
+                # print(f"===============================")
                 
                 for row_idx, col_idx in zip(row_indices, col_indices):
                     cost = cost_matrix[row_idx, col_idx]
@@ -203,6 +250,9 @@ class LaneFusionBase:
                 # 处理未匹配的新车道线
                 for i, line in enumerate(global_lines):
                     if i not in used_new_lines:
+                        ppp = np.array(line.get_pts()).T
+                        print(f"add new line: {ppp[0,:], ppp[-1,:]}")
+                        # import pdb; pdb.set_trace()
                         self._add_new_line(line)
                         
             except Exception as e:
@@ -219,6 +269,7 @@ class LaneFusionBase:
                 for line in global_lines:
                     self._add_new_line(line)
         else:
+            print("成本矩阵为空或无效，直接添加所有新车道线")
             # 如果没有现有车道线，直接添加所有新车道线
             for line in global_lines:
                 self._add_new_line(line)
@@ -715,7 +766,7 @@ class LaneFusionBase:
                 y_min + y_range[0], y_max + y_range[1], 
                 z_min + z_range[0], z_max + z_range[1])
 
-    def _compute_matching_cost_matrix(self, global_lines: List[LaneLine]):
+    def _compute_matching_cost_matrix(self, global_lines: List[LaneLine], bounds):
         """
         计算新车道线与现有车道线之间的匹配成本矩阵
         
@@ -726,34 +777,48 @@ class LaneFusionBase:
         cost_matrix: 成本矩阵，形状为 (len(global_lines), len(self.lines))
         """
         try:
+            print(f"=== 计算成本矩阵 ===")
+            print(f"  len(global_lines): {len(global_lines)}")
+            print(f"  len(self.lines): {len(self.lines)}")
+            
             if not global_lines or not self.lines:
+                print("  没有车道线数据，返回空矩阵")
                 return np.array([])
             
             num_new_lines = len(global_lines)
             num_existing_lines = len(self.lines)
             cost_matrix = np.full((num_new_lines, num_existing_lines), 1000.0, dtype=np.float32)
             
+            print(f"  成本矩阵形状: {cost_matrix.shape}")
+            
             # 遍历所有新车道线和现有车道线的组合
             for new_idx, new_line in enumerate(global_lines):
                 new_pts = np.array(new_line.get_pts()).T
                 if new_pts.size == 0:
+                    print(f"  新车道线 {new_idx} 没有有效点")
                     continue
                     
                 for existing_idx, (lane_id, point_ids) in enumerate(self.lines.items()):
                     # 计算新车道线与现有车道线的匹配成本
-                    cost = self._compute_line_matching_cost(new_pts, point_ids)
+                    cost = self._compute_line_matching_cost(new_pts, point_ids, bounds)
                     cost_matrix[new_idx, existing_idx] = cost
             
-            # 打印所有的cost_matrix信息
-            # print(f"cost_matrix: {cost_matrix}")
-            # print(f"num_new_lines: {num_new_lines}, num_existing_lines: {num_existing_lines}")
+            # 打印cost_matrix信息
+            print(f"=== 成本矩阵信息 ===")
+            print(f"  cost_matrix: {cost_matrix}")
+            print(f"  num_new_lines: {num_new_lines}")
+            print(f"  num_existing_lines: {num_existing_lines}")
+            print(f"  debug_mode: {self.debug_mode}")
+            print(f"  print_cost_matrix: {self.print_cost_matrix}")
+            print(f"===============================")
+            
             return cost_matrix
             
         except Exception as e:
             print(f"计算成本矩阵失败: {e}")
             return np.array([])
     
-    def _compute_line_matching_cost(self, new_pts: np.ndarray, existing_point_ids: List[int]):
+    def _compute_line_matching_cost(self, new_pts: np.ndarray, existing_point_ids: List[int], bounds):
         """
         计算单条新车道线与现有车道线的匹配成本
         
@@ -767,57 +832,74 @@ class LaneFusionBase:
         try:
             if len(new_pts) == 0 or len(existing_point_ids) == 0:
                 return 1000
-            
             # 检查输入数据的有效性
             if np.any(np.isnan(new_pts)) or np.any(np.isinf(new_pts)):
                 return 1000
+            # 根据bounds范围筛选新车道线的点
+            if bounds is not None:
+                x_min, x_max, y_min, y_max, z_min, z_max = bounds
+                # 创建筛选掩码
+                new_mask = ((new_pts[:, 0] >= x_min) & (new_pts[:, 0] <= x_max) &
+                           (new_pts[:, 1] >= y_min) & (new_pts[:, 1] <= y_max) &
+                           (new_pts[:, 2] >= z_min) & (new_pts[:, 2] <= z_max))
+                
+                # 应用筛选
+                new_pts = new_pts[new_mask]
+                
+                # 如果筛选后没有点，返回高成本
+                if len(new_pts) == 0:
+                    return 1000
             
             # 获取现有车道线的点坐标
             existing_points = np.array([self.global_points[pid][:3] for pid in existing_point_ids])
-            
             # 检查现有点数据的有效性
             if np.any(np.isnan(existing_points)) or np.any(np.isinf(existing_points)):
                 return 1000
-            
+            # 根据bounds范围筛选现有车道线的点
+            if bounds is not None:
+                x_min, x_max, y_min, y_max, z_min, z_max = bounds
+                # 创建筛选掩码
+                existing_mask = ((existing_points[:, 0] >= x_min) & (existing_points[:, 0] <= x_max) &
+                               (existing_points[:, 1] >= y_min) & (existing_points[:, 1] <= y_max) &
+                               (existing_points[:, 2] >= z_min) & (existing_points[:, 2] <= z_max))
+                
+                # 应用筛选
+                existing_points = existing_points[existing_mask]
+                # 如果筛选后没有点，返回高成本
+                if len(existing_points) == 0:
+                    return 1000
             # 为现有车道线的点构建KDTree
             if len(existing_points) == 0:
                 return 1000
-                
-            # 应用权重缩放
-            weighted_existing_points = np.zeros_like(existing_points)
-            weighted_existing_points[:, 0] = existing_points[:, 0] * self.x_weight
-            weighted_existing_points[:, 1] = existing_points[:, 1] * self.y_weight
-            weighted_existing_points[:, 2] = existing_points[:, 2] * self.z_weight
             
-            existing_kdtree = KDTree(weighted_existing_points)
-            
-            # 计算新车道线中每个点与现有车道线的匹配情况
-            matched_points = 0
-            total_distance = 0.0
-            
-            for point in new_pts:
-                # 创建带有坐标权重缩放的查询点
-                weighted_point = [point[0]*self.x_weight, point[1]*self.y_weight, point[2] * self.z_weight]
-                
-                # 在现有车道线的点中搜索最近点
-                dist, idx = existing_kdtree.query(weighted_point, k=1, distance_upper_bound=self.distance_threshold)
-                
-                if dist < self.distance_threshold and dist < np.inf:
-                    matched_points += 1
-                    total_distance += dist
-            
-            # 计算匹配比例
-            match_ratio = matched_points / len(new_pts)
-            
-            # 如果匹配点太少，返回无穷大成本
-            min_match_ratio = max(self.match_threshold, self.min_match_points / len(new_pts))
-            if match_ratio < min_match_ratio:
+            # 使用更复杂的匹配策略
+            if len(new_pts) == 0 or len(existing_points) == 0:
                 return 1000
+
+            # 根据配置选择距离计算方法
+            if self.distance_calc_type == "hausdorff":
+                dist = distance(new_pts, existing_points, "hausdorff")
+            elif self.distance_calc_type == "percent_chamfer":
+                dist = distance(new_pts, existing_points, "percent_chamfer", self.distance_percentage)
+            else:
+                # 默认使用Hausdorff距离
+                dist = distance(new_pts, existing_points, "hausdorff")
             
-            # 计算平均距离成本
-            avg_distance = total_distance / matched_points if matched_points > 0 else 1000
+            overlap_ratio = calculate_overlap(new_pts, existing_points, self.overlap_threshold)
             
-            return avg_distance
+            # 综合成本：距离 * 权重 * (1 - 重叠度 * 权重)
+            cost = dist * self.cost_weight * (1 - overlap_ratio * self.cost_weight)
+            
+            # print(f"=== 匹配成本计算 ===")
+            # print(f"  距离: {dist:.4f}")
+            # print(f"  重叠度: {overlap_ratio:.4f}")
+            # print(f"  综合成本: {cost:.4f}")
+            # print(f"  distance_calc_type: {self.distance_calc_type}")
+            # print(f"  overlap_threshold: {self.overlap_threshold}")
+            # print(f"  cost_weight: {self.cost_weight}")
+            # print(f"===============================")
+            
+            return cost
             
         except Exception as e:
             print(f"计算匹配成本失败: {e}")

@@ -125,8 +125,17 @@ class AutoLabeler:
                     optimize=task_params.get('optimize', True),
                     vis=task_params.get('vis', True),
                     accumulate=task_params.get('accumulate', 10),
-                    distance=task_params.get('distance', 0.3),
-                    z_weight=task_params.get('z_weight', 1.0)
+                    distance_threshold=task_params.get('distance_threshold', 0.3),
+                    z_weight=task_params.get('z_weight', 1.0),
+                    # 距离计算参数
+                    distance_calc_type=task_params.get('distance_calc_type', 'hausdorff'),
+                    distance_percentage=task_params.get('distance_percentage', 0.8),
+                    overlap_threshold=task_params.get('overlap_threshold', 0.5),
+                    cost_weight=task_params.get('cost_weight', 0.5),
+                    # 调试参数
+                    debug_mode=task_params.get('debug_mode', False),
+                    print_cost_matrix=task_params.get('print_cost_matrix', False),
+                    print_matching_details=task_params.get('print_matching_details', False)
                 )
                 self.tasks.append((task_name, task, task_params))
                 

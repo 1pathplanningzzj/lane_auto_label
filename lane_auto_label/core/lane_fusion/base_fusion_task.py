@@ -23,6 +23,24 @@ class BaseLaneFusionTask(task.Task, ABC):
     def __init__(self, name, **kwargs):
         super(BaseLaneFusionTask, self).__init__(name)
         
+        # 打印调试参数
+        print(f"=== BaseLaneFusionTask 参数传递检查 ===")
+        print(f"  debug_mode: {kwargs.get('debug_mode', False)}")
+        print(f"  print_cost_matrix: {kwargs.get('print_cost_matrix', False)}")
+        print(f"  print_matching_details: {kwargs.get('print_matching_details', False)}")
+        print(f"  distance_calc_type: {kwargs.get('distance_calc_type', 'hausdorff')}")
+        print(f"  overlap_threshold: {kwargs.get('overlap_threshold', 0.5)}")
+        print(f"  cost_weight: {kwargs.get('cost_weight', 0.5)}")
+        print(f"  distance_threshold: {kwargs.get('distance_threshold', 0.3)}")
+        print(f"  accumulate: {kwargs.get('accumulate', 10)}")
+        print(f"  x_weight: {kwargs.get('x_weight', 1.0)}")
+        print(f"  y_weight: {kwargs.get('y_weight', 1.0)}")
+        print(f"  z_weight: {kwargs.get('z_weight', 1.0)}")
+        print(f"=== 所有kwargs参数 ===")
+        for key, value in kwargs.items():
+            print(f"  {key}: {value}")
+        print(f"=====================================")
+        
         # 初始化fuser
         self.fuser = LaneFusionBase(
             accumulation_threshold=kwargs.get('accumulate', 10), 
@@ -36,7 +54,22 @@ class BaseLaneFusionTask(task.Task, ABC):
             min_points_per_segment=5,
             x_weight=kwargs.get('x_weight', 1.0),
             y_weight=kwargs.get('y_weight', 1.0),
-            z_weight=kwargs.get('z_weight', 1.0)
+            z_weight=kwargs.get('z_weight', 1.0),
+            # roi cut for kdtree search
+            x_range=kwargs.get('x_range', [-20, 50]),
+            y_range=kwargs.get('y_range', [-50, 50]),
+            z_range=kwargs.get('z_range', [-5, 5]),
+            match_threshold=kwargs.get('match_threshold', 0.2),
+            min_match_points=kwargs.get('min_match_points', 5),
+            # 距离计算参数
+            distance_calc_type=kwargs.get('distance_calc_type', 'hausdorff'),
+            distance_percentage=kwargs.get('distance_percentage', 0.8),
+            overlap_threshold=kwargs.get('overlap_threshold', 0.5),
+            cost_weight=kwargs.get('cost_weight', 0.5),
+            # 调试参数
+            debug_mode=kwargs.get('debug_mode', False),
+            print_cost_matrix=kwargs.get('print_cost_matrix', False),
+            print_matching_details=kwargs.get('print_matching_details', False)
         )
     
     def requires(self):
@@ -187,6 +220,7 @@ class BaseLaneFusionTask(task.Task, ABC):
         
         for i in tqdm(range(0, len(lane_files), frame_step), desc="Processing frames"):
             lane_file = lane_files[i]
+            print(f"Processing frame {lane_file}")
             try:
                 with open(lane_file, "r") as f:
                     frame_lanes = json.load(f)
