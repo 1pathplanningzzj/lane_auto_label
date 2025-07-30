@@ -18,8 +18,7 @@ import logging
 from datetime import datetime
 from typing import List
 
-sys.path.append("/home/cjs/trunk_ws/tools/model_tools/tk_lane_infer")
-from tk_lane_infer import BEVLaneDetector
+from tk_lane_infer.tk_lane_infer.infer.bevlanedet import BEVLaneDetector
 from lane_auto_label.utils.utils import NumpyEncoder
 
 # Configure logging

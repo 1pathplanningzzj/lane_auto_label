@@ -2,7 +2,15 @@ numpy
 opencv-python
 pillow
 tqdm
-onnxruntime-gpu>=1.18.0
+onnxruntime-gpu==1.16.0
 taskflow>=1.0.0
-rosbag
 cupy-cuda11x>=12.0.0  # 根据你的CUDA版本选择对应的cupy版本。用于kdtree的gpu加速
+open3d
+lzf
+shapely
+
+# trunk lib依赖
+mergefile
+trajdb
+ppdb
+img3d

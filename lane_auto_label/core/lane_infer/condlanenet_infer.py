@@ -7,11 +7,8 @@ from typing import Dict
 
 from img3d import IMG3D
 from trunk_lane_devkit.data_type import LaneLine, LinePt, LaneLineType
-from lane_auto_label.core.data_type import BaseFrame, LaneAutoLabelFrame
-
-sys.path.append("/home/cjs/trunk_ws/tools/model_tools/tk_lane_infer")
-from tk_lane_infer.infer.condalanenet import condalanenet, condalanenet_v2, process_video
-
+from lane_auto_label.core.data_type import BaseFrame
+from tk_lane_infer.tk_lane_infer.infer.condalanenet import condalanenet_v2, process_video
 from lane_auto_label.core.lane_infer.base_infer import BaseModelInfer
 
 int2type = {

@@ -8,10 +8,8 @@ from tqdm import tqdm
 
 from taskflow import task
 
-sys.path.append("/home/cjs/trunk_ws/tools/model_tools/tk_lane_infer")
 from img3d import IMG3D
 from tk_lane_infer.infer.condalanenet import condalanenet_v2
-from tk_lane_infer.infer.bevlanedet import BEVLaneDetector
 from trunk_lane_devkit.data_type import LaneLine, LinePt, LaneLineType
 from trunk_lane_devkit.visualizer import LaneVisualizer
 
