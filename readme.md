@@ -9,10 +9,17 @@ lane auto label 是一个用于自动标注车道线的工具，支持点云数�
     git clone http://git-rd.trunk.tech/chenjiansong/lane_auto_label.git
     cd lane_auto_label
     ```
-2. 安装依赖（建议使用虚拟环境）：
+2. 安装依赖（建议使用虚拟环境）：  
+    虚拟环境的构建可以参考env.yaml
+    ```bash
+    conda env create -f env.yaml
+    ```
+    安装项目依赖库
     ```bash
     pip install -r requirements.txt
     ```
+    ! 注意requirements中包括部分trunk libs，需要按照需求进行手动安装如mergefile, trajdb, ppdb, img3d
+    
 
 ## 使用方法
 ### 1. 数据拆解
