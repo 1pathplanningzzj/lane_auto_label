@@ -26,6 +26,7 @@ class LaneFusionTask2D(BaseLaneFusionTask):
     right = 20
     up = 5
     down = 0
+    trans2d_distance_threshold = 10
 
     def get_lane_directory(self, scene_dir):
         """获取2D车道线数据目录"""
@@ -50,7 +51,7 @@ class LaneFusionTask2D(BaseLaneFusionTask):
         pcd = pcd[:, :4]
 
         # 2D到3D转换
-        lanes3d = trans2d_to_3d(lanes, pcd, img3d_inst)
+        lanes3d = trans2d_to_3d(lanes, pcd, img3d_inst, distance_threshold=self.trans2d_distance_threshold)
 
         return lanes3d
 

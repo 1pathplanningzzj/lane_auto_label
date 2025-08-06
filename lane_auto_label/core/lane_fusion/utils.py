@@ -356,12 +356,19 @@ if __name__ == "__main__":
     matching_video_writer.release()
     print(f"success_num: {success_num}/{len(files)}")
 
+def trans2d_to_3d(lane_lines: List[LaneLine], pcd: np.ndarray, img3d_inst: IMG3D, distance_threshold=10):
+    """
+    使用KDTree和批处理实现2D车道线到3D的转换
+    
+    优化点：
+    1. 使用KDTree进行图像平面空间索引
+    2. 批量处理所有2D点而非逐个处理
+    3. 减少投影和过滤步骤的计算开销
+    """
+    res_lanes = []  # with 3d points
 
-def trans2d_to_3d(lane_lines: List[LaneLine], pcd: np.ndarray, img3d_inst: IMG3D):
-    """将2D车道线转换为3D车道线"""
     # Project 3D points to 2D image plane
     pts3d = pcd[:, :3]  # N x 3 points
-
     pts3d_cam = img3d_inst.car2cam(pts3d)
     pts3d_img, mask = img3d_inst.cam2img(pts3d_cam)
     in_img = pts3d_img[:, 0] > 0 
@@ -372,41 +379,48 @@ def trans2d_to_3d(lane_lines: List[LaneLine], pcd: np.ndarray, img3d_inst: IMG3D
     pts3d = pts3d[mask]
     pts3d_img = pts3d_img[mask]
     pts3d_img = pts3d_img.astype(np.int32)
-
-    # # debug show 
-    # img = np.ones((img3d_inst.cam_info['IMG_H'], img3d_inst.cam_info['IMG_W'], 3)) * 255
-    # for pt in pts3d_img:
-    #     img[pt[1], pt[0]] = 0
-    # cv2.imshow("img", img)
-    # cv2.waitKey(0)
-
-    for i, lane in enumerate(lane_lines):
-        pts2d = np.array(lane.get_pts()).T
-
-        # Skip if no points
-        if len(pts2d) == 0:
-            # print(f"车道线 {i}: 原始2D点数为0")
+    if len(pts3d_img) == 0:
+        return res_lanes
+    kdtree = KDTree(pts3d_img[:, :2])
+    
+    all_lane_points_2d = []
+    lane_line_mapping = {}
+    point_counter = 0
+    for lane_idx, lane in enumerate(lane_lines):
+        pts2d = np.array(lane.get_pts()).T[:,:2]
+        if len(pts2d) > 0:
+            all_lane_points_2d.extend(pts2d)
+            lane_line_mapping[lane_idx] = (point_counter, point_counter + len(pts2d))
+            point_counter += len(pts2d)
+    if not all_lane_points_2d:
+        return res_lanes
+    
+    all_lane_points_2d = np.array(all_lane_points_2d)
+    
+    dists, indices = kdtree.query(all_lane_points_2d, k=1, distance_upper_bound=distance_threshold)
+    
+    valid_matches = dists <= distance_threshold
+    
+    for lane_idx, lane in enumerate(lane_lines):
+        if lane_idx not in lane_line_mapping:
             continue
-
-        # For each 2D lane point, find closest projected 3D point
+            
+        start_idx, end_idx = lane_line_mapping[lane_idx]
+        lane_points = np.array(lane.get_pts()).T[:,:2]
         new_pts = []
-        for idx, pt2d in enumerate(pts2d):
-            # Calculate distances to all 3D points
-            dists = np.sqrt(np.sum((pts3d_img[:, :2] - pt2d[:2][None, :])**2, axis=1))
+        
+        for i in range(len(lane_points)):
+            global_idx = start_idx + i
             
-            # Find closest point within threshold
-            min_idx = np.argmin(dists)
-            min_dist = dists[min_idx]
-            
-            if min_dist < 10: # Distance threshold, unit pixel
-                # Use 3D point Z value
-                new_pt = LinePt(pts3d[min_idx, 0], pts3d[min_idx, 1], pts3d[min_idx, 2])
-                new_pts.append(new_pt)
-                
-        # Update lane points with Z values
+            if valid_matches[global_idx]:
+                pcd_idx = indices[global_idx]
+                matched_pt = pts3d[pcd_idx]
+                new_pts.append(LinePt(matched_pt[0], matched_pt[1], matched_pt[2]))
         lane._pts = new_pts
-
-    return lane_lines
+        if len(new_pts) > 2:
+            res_lanes.append(lane)
+    
+    return res_lanes
 
 def trans3d_to_3d(lane_lines: List[LaneLine], pcd: np.ndarray, img3d_inst, distance_threshold=0.5, z_tolerance=0.1):
     """
