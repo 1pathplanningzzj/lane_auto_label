@@ -1,6 +1,7 @@
 import os
 import json
 from tqdm import tqdm
+import numpy as np
 from taskflow import task
 from taskflow.types import failure
 
@@ -13,7 +14,7 @@ from trunk_lane_devkit.utils import pack_img3d_params, \
 from trunk_lane_devkit.visualizer import LaneVisualizer
 from trunk_lane_devkit.data_type import LaneLine
 
-from lane_auto_label.core.lane_fusion.utils import filter_range
+from lane_auto_label.core.lane_fusion.utils import filter_range, trans3d_to_3d
 from lane_auto_label.core.lane_fusion.lane_fuser import LaneFusionBase
 from lane_auto_label.core.lane_fusion.base_fusion_task import BaseLaneFusionTask
 
@@ -26,6 +27,16 @@ class LaneFusionTask3D(BaseLaneFusionTask):
     filter_range_y_max = 20
     filter_range_z_min = -5
     filter_range_z_max = 5
+
+    front = 40
+    back = 0
+    left = 20
+    right = 20
+    up = 5
+    down = 0
+    fix3d = True
+    trans3d_distance_threshold = 0.02
+    trans3d_z_tolerance = 0.1
 
     def get_lane_directory(self, scene_dir):
         """获取3D车道线数据目录"""
@@ -44,6 +55,18 @@ class LaneFusionTask3D(BaseLaneFusionTask):
                                 x_min=self.filter_range_x_min, x_max=self.filter_range_x_max, 
                                 y_min=self.filter_range_y_min, y_max=self.filter_range_y_max, 
                                 z_min=self.filter_range_z_min, z_max=self.filter_range_z_max)
+
+        if self.fix3d:
+            # 查询点云数据
+            pcd = pp_db.query_pc(ts, 
+                                left=self.left, right=self.right, 
+                                front=self.front, back=self.back, 
+                                up=self.up, down=self.down, 
+                                time_range=600)
+            res_lanes = trans3d_to_3d(res_lanes, pcd, img3d_inst, 
+                                      distance_threshold=self.trans3d_distance_threshold, 
+                                      z_tolerance=self.trans3d_z_tolerance)
+        
         return res_lanes
 
 

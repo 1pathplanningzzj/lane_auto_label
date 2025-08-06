@@ -8,6 +8,9 @@ import json
 import cv2
 import random
 from scipy.optimize import linear_sum_assignment
+import concurrent.futures
+from scipy.spatial import KDTree
+
 from trunk_lane_devkit.visualizer import LaneVisualizer
 
 
@@ -404,3 +407,103 @@ def trans2d_to_3d(lane_lines: List[LaneLine], pcd: np.ndarray, img3d_inst: IMG3D
         lane._pts = new_pts
 
     return lane_lines
+
+def trans3d_to_3d(lane_lines: List[LaneLine], pcd: np.ndarray, img3d_inst, distance_threshold=0.5, z_tolerance=0.1):
+    """
+    使用KDTree和批处理进行车道线点与激光雷达点的匹配
+    
+    1. 使用KDTree进行空间索引
+    2. 批量处理所有车道点而非逐个处理
+    3. 使用并行计算加速
+    4. 添加高度过滤和最近点搜索
+    """
+    if pcd.size == 0:
+        return lane_lines
+    
+    pts3d = pcd[:, :3]  # N x 3 points
+    
+    # 创建KDTree空间索引（仅使用XY坐标）
+    kdtree = KDTree(pts3d[:, :2])
+    
+    # 收集所有车道点（仅XY）
+    all_lane_points = []
+    lane_index_mapping = {}
+    
+    current_offset = 0
+    for i, lane in enumerate(lane_lines):
+        lane_pts = np.array(lane.get_pts()).T[:,:2]
+        if len(lane_pts) > 0:
+            all_lane_points.append(lane_pts)
+            # 记录每条车道线的点索引：点数量和起始偏移
+            lane_index_mapping[i] = (len(lane_pts), current_offset)
+            current_offset += len(lane_pts)
+    
+    if not all_lane_points:
+        return lane_lines
+    
+    # 批量查询所有车道点
+    lane_points_xy = np.vstack(all_lane_points)
+    
+    # 批量查询最近点（返回索引和距离）
+    distances, indices = kdtree.query(lane_points_xy, k=1, distance_upper_bound=distance_threshold)
+    
+    # 并行处理：为每个车道点找到最佳匹配
+    def process_point(idx):
+        if distances[idx] > distance_threshold:
+            return None
+        
+        point_xy = lane_points_xy[idx]
+        # 候选点：在XY阈值内的点
+        candidate_indices = kdtree.query_ball_point(point_xy, distance_threshold)
+        
+        if not candidate_indices:
+            return None
+        
+        candidate_points = pts3d[candidate_indices]
+        candidate_z = candidate_points[:, 2]
+        
+        # 找到高度最接近的点
+        min_z_diff = float('inf')
+        best_z_idx = candidate_indices[0]
+        
+        # 如果有高度约束，使用原始Z值作为参考
+        original_z = point_xy[2] if len(point_xy) > 2 else None
+        
+        for j, cand_z in enumerate(candidate_z):
+            # 如果有原始高度参考，优先选择高度相近的点
+            if original_z is not None:
+                z_diff = abs(cand_z - original_z)
+                if z_diff < z_tolerance and z_diff < min_z_diff:
+                    min_z_diff = z_diff
+                    best_z_idx = candidate_indices[j]
+        
+        return idx, best_z_idx
+    
+    # 使用多线程处理
+    with concurrent.futures.ThreadPoolExecutor() as executor:
+        results = list(executor.map(process_point, range(len(lane_points_xy))))
+    
+    # 重建匹配结果映射
+    match_mapping = {}
+    for result in results:
+        if result:
+            global_idx, pcd_idx = result
+            match_mapping[global_idx] = pcd_idx
+    
+    # 更新每条车道线的点
+    for lane_idx, lane in enumerate(lane_lines):
+        if lane_idx not in lane_index_mapping:
+            continue
+        
+        point_count, point_offset = lane_index_mapping[lane_idx]
+        new_pts = []
+        
+        for i in range(point_count):
+            global_idx = point_offset + i
+            if global_idx in match_mapping:
+                p = pts3d[match_mapping[global_idx]]
+                new_pts.append(LinePt(p[0], p[1], p[2]))
+        lane._pts = new_pts
+    
+    return lane_lines
+

@@ -220,7 +220,6 @@ class BaseLaneFusionTask(task.Task, ABC):
         
         for i in tqdm(range(0, len(lane_files), frame_step), desc="Processing frames"):
             lane_file = lane_files[i]
-            print(f"Processing frame {lane_file}")
             try:
                 with open(lane_file, "r") as f:
                     frame_lanes = json.load(f)
