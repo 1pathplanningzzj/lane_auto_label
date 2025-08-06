@@ -10,6 +10,7 @@ import random
 from scipy.optimize import linear_sum_assignment
 import concurrent.futures
 from scipy.spatial import KDTree
+from scipy.stats import linregress
 
 from trunk_lane_devkit.visualizer import LaneVisualizer
 
@@ -105,6 +106,115 @@ def percent_chamfer_distance(set1, set2, percentage=0.8):
     
     # 返回两个方向的平均距离
     return (avg_dist_1_to_2 + avg_dist_2_to_1) / 2.0
+
+
+def overlap_with_same_direction_distance(set1, set2, min_overlap_pt_num=5, direction_threshold=0.9):
+    """
+    简化的重叠方向距离计算 - 基于匹配点对计算方向
+    
+    参数:
+    set1: 第一个点集 (N x 2 或 N x 3 的数组)
+    set2: 第二个点集 (M x 2 或 M x 3 的数组)
+    min_overlap_pt_num: 最小匹配点数要求
+    direction_threshold: 方向相似性阈值 (余弦值)
+    
+    返回:
+    composite_score: 组合相似度评分 (0-1, 值越大表示越相似)
+    """
+    if len(set1) < 2 or len(set2) < 2:
+        return float('inf')
+    
+
+    # 确保点集是二维的 (N x 2)
+    set1_2d = set1[:, :2] if set1.ndim > 2 and set1.shape[2] > 2 else set1
+    set2_2d = set2[:, :2] if set2.ndim > 2 and set2.shape[2] > 2 else set2
+    
+    # 计算双向最近邻
+    kdtree1 = KDTree(set1_2d)
+    kdtree2 = KDTree(set2_2d)
+    
+    # 从set1到set2的最近邻
+    dist1, idx1 = kdtree2.query(set1_2d, k=1)
+    
+    # 从set2到set1的最近邻
+    dist2, idx2 = kdtree1.query(set2_2d, k=1)
+    
+    # 存储有效的匹配点对
+    match_points_set1 = []  # set1中匹配点的索引
+    match_points_set2 = []  # set2中匹配点的索引
+    match_distances = []    # 匹配点对的距离
+    
+    # 收集相互一致的匹配点对
+    for i, j in enumerate(idx1):
+        if idx2[j] == i:  # 检查是否相互最近
+            match_points_set1.append(i)
+            match_points_set2.append(j)
+            match_distances.append(dist1[i])
+    
+    num_matches = len(match_points_set1)
+    
+    # 检查是否满足最小匹配数
+    if num_matches < min_overlap_pt_num:
+        return float('inf')
+    
+    # 从匹配点集中提取点的位置
+    match_pts_set1 = set1_2d[match_points_set1] if num_matches > 0 else np.array([])
+    match_pts_set2 = set2_2d[match_points_set2] if num_matches > 0 else np.array([])
+    
+    # 计算匹配点集的平均距离
+    avg_distance = np.mean(match_distances) if match_distances else float('inf')
+    
+    # 计算匹配点集的方向相似度
+    direction_similarity = 0.0
+    
+    if num_matches >= 3:  # 至少3个点才能拟合直线
+        # 为set1的匹配点集计算方向
+        try:
+            slope1, _, _, _, _ = linregress(match_pts_set1[:, 0], match_pts_set1[:, 1])
+            direction1 = np.array([1.0, slope1])
+            direction1 /= np.linalg.norm(direction1)  # 归一化
+        except:
+            direction1 = np.array([1.0, 0.0])
+        
+        # 为set2的匹配点集计算方向
+        try:
+            slope2, _, _, _, _ = linregress(match_pts_set2[:, 0], match_pts_set2[:, 1])
+            direction2 = np.array([1.0, slope2])
+            direction2 /= np.linalg.norm(direction2)  # 归一化
+        except:
+            direction2 = np.array([1.0, 0.0])
+        
+        # 计算方向相似度 (余弦相似度)
+        direction_similarity = np.dot(direction1, direction2)
+    
+    # 计算匹配点比例
+    match_ratio = min(1.0, num_matches / max(len(set1), len(set2)))
+    
+    # 组合相似度评分 - 综合考虑距离、方向相似度和匹配比例
+    # 距离因子 (距离越小越好)
+    distance_factor = np.exp(-avg_distance) if avg_distance < float('inf') else 0.0
+    
+    # 方向因子
+    direction_factor = direction_similarity if direction_similarity > 0 else 0.0
+    
+    # 匹配点比例因子
+    ratio_factor = match_ratio
+    
+    # 加权组合得分
+    weights = [0.4, 0.4, 0.2]  # 距离权重, 方向权重, 比例权重
+    composite_score = (distance_factor * weights[0] + 
+                       direction_factor * weights[1] + 
+                       ratio_factor * weights[2])
+    
+    # 考虑方向相似性阈值
+    if direction_factor < direction_threshold:
+        composite_score *= 0.3  # 方向不满足阈值时严重惩罚
+    
+    # 归一化到0-1范围
+    composite_score = max(0.0, min(1.0, composite_score))
+    
+    # 转换为距离（相似度越高，距离越小）
+    return 1.0 - composite_score
 
 
 def merge_type(lanes3d: List[LaneLine], lanes2d: List[LaneLine], img3d_inst:IMG3D, vis=False, img=None):
@@ -309,53 +419,6 @@ def filter_range(lane_lines: List[LaneLine],
         res_lane_lines.append(lane_lines[idx])
     return res_lane_lines
 
-
-if __name__ == "__main__":
-    import os 
-    import sys
-    dir_path = sys.argv[1]
-    pgt3d_dir = os.path.join(dir_path, "lane_autolabel/trunk_label_ld_3d")
-    pgt2d_dir = os.path.join(dir_path, "lane_autolabel/lane_infer_2d")  # 2d infer
-    img_dir = os.path.join(dir_path, "img/camera11_0_compressed")
-    img3d_inst = IMG3D(json.load(open(os.path.join(dir_path, "calibs/camera11_0_compressed.json"), "r")))
-    out_pgt3d_dir = os.path.join(dir_path, "lane_autolabel/trunk_label_ld_3d_refine2d")
-    os.makedirs(out_pgt3d_dir, exist_ok=True)
-    
-    lane_visualizer = LaneVisualizer()
-
-    files = sorted([os.path.join(pgt3d_dir, f) for f in os.listdir(pgt3d_dir) if f.endswith(".json")])
-    success_num = 0
-
-    matching_video_writer = cv2.VideoWriter(os.path.join(out_pgt3d_dir, "../lane_matching.mp4"), cv2.VideoWriter_fourcc(*'mp4v'), 10, (1280, 720))
-    refine_video_writer = cv2.VideoWriter(os.path.join(out_pgt3d_dir, "../lane_refine.mp4"), cv2.VideoWriter_fourcc(*'mp4v'), 10, (1280, 720))
-    for pgt3d_path in files:
-        pgt2d_path = pgt3d_path.replace(pgt3d_dir, pgt2d_dir)
-        if not os.path.exists(pgt2d_path):
-            print(f"pgt2d_path {pgt2d_path} not exists")
-            continue
-        lanes3d = json.load(open(pgt3d_path, "r"))
-        lanes3d = [LaneLine.from_dict(lane) for lane in lanes3d]
-        lanes2d = json.load(open(pgt2d_path, "r"))
-        lanes2d = [LaneLine.from_dict(lane) for lane in lanes2d]
-
-        img = cv2.imread(os.path.join(img_dir, os.path.basename(pgt3d_path).replace(".json", ".jpg")))
-        res, lanes3d, vis_img = merge_type(lanes3d, lanes2d, img3d_inst, vis=True, img=img)
-        if res:
-            out_path = pgt3d_path.replace(pgt3d_dir, out_pgt3d_dir)
-            res = [lane.to_dict() for lane in lanes3d]
-            json.dump(res, open(out_path, "w"), indent=4)
-            # print("merge success")
-            success_num += 1
-            matching_video_writer.write(vis_img)
-            vis_img = lane_visualizer.visualize_tk_lanes_multiimg([img], lanes3d, [img3d_inst])
-            vis_img = cv2.resize(vis_img, (1280, 720))
-            refine_video_writer.write(vis_img)
-
-        else:
-            print("merge failed")
-    matching_video_writer.release()
-    print(f"success_num: {success_num}/{len(files)}")
-
 def trans2d_to_3d(lane_lines: List[LaneLine], pcd: np.ndarray, img3d_inst: IMG3D, distance_threshold=10):
     """
     使用KDTree和批处理实现2D车道线到3D的转换
@@ -454,13 +517,11 @@ def trans3d_to_3d(lane_lines: List[LaneLine], pcd: np.ndarray, img3d_inst, dista
     
     if not all_lane_points:
         return lane_lines
-    
+
     # 批量查询所有车道点
     lane_points_xy = np.vstack(all_lane_points)
-    
     # 批量查询最近点（返回索引和距离）
     distances, indices = kdtree.query(lane_points_xy, k=1, distance_upper_bound=distance_threshold)
-    
     # 并行处理：为每个车道点找到最佳匹配
     def process_point(idx):
         if distances[idx] > distance_threshold:
@@ -503,7 +564,7 @@ def trans3d_to_3d(lane_lines: List[LaneLine], pcd: np.ndarray, img3d_inst, dista
         if result:
             global_idx, pcd_idx = result
             match_mapping[global_idx] = pcd_idx
-    
+
     # 更新每条车道线的点
     for lane_idx, lane in enumerate(lane_lines):
         if lane_idx not in lane_index_mapping:
@@ -521,3 +582,50 @@ def trans3d_to_3d(lane_lines: List[LaneLine], pcd: np.ndarray, img3d_inst, dista
     
     return lane_lines
 
+
+
+if __name__ == "__main__":
+    import os 
+    import sys
+    dir_path = sys.argv[1]
+    pgt3d_dir = os.path.join(dir_path, "lane_autolabel/trunk_label_ld_3d")
+    pgt2d_dir = os.path.join(dir_path, "lane_autolabel/lane_infer_2d")  # 2d infer
+    img_dir = os.path.join(dir_path, "img/camera11_0_compressed")
+    img3d_inst = IMG3D(json.load(open(os.path.join(dir_path, "calibs/camera11_0_compressed.json"), "r")))
+    out_pgt3d_dir = os.path.join(dir_path, "lane_autolabel/trunk_label_ld_3d_refine2d")
+    os.makedirs(out_pgt3d_dir, exist_ok=True)
+    
+    lane_visualizer = LaneVisualizer()
+
+    files = sorted([os.path.join(pgt3d_dir, f) for f in os.listdir(pgt3d_dir) if f.endswith(".json")])
+    success_num = 0
+
+    matching_video_writer = cv2.VideoWriter(os.path.join(out_pgt3d_dir, "../lane_matching.mp4"), cv2.VideoWriter_fourcc(*'mp4v'), 10, (1280, 720))
+    refine_video_writer = cv2.VideoWriter(os.path.join(out_pgt3d_dir, "../lane_refine.mp4"), cv2.VideoWriter_fourcc(*'mp4v'), 10, (1280, 720))
+    for pgt3d_path in files:
+        pgt2d_path = pgt3d_path.replace(pgt3d_dir, pgt2d_dir)
+        if not os.path.exists(pgt2d_path):
+            print(f"pgt2d_path {pgt2d_path} not exists")
+            continue
+        lanes3d = json.load(open(pgt3d_path, "r"))
+        lanes3d = [LaneLine.from_dict(lane) for lane in lanes3d]
+        lanes2d = json.load(open(pgt2d_path, "r"))
+        lanes2d = [LaneLine.from_dict(lane) for lane in lanes2d]
+
+        img = cv2.imread(os.path.join(img_dir, os.path.basename(pgt3d_path).replace(".json", ".jpg")))
+        res, lanes3d, vis_img = merge_type(lanes3d, lanes2d, img3d_inst, vis=True, img=img)
+        if res:
+            out_path = pgt3d_path.replace(pgt3d_dir, out_pgt3d_dir)
+            res = [lane.to_dict() for lane in lanes3d]
+            json.dump(res, open(out_path, "w"), indent=4)
+            # print("merge success")
+            success_num += 1
+            matching_video_writer.write(vis_img)
+            vis_img = lane_visualizer.visualize_tk_lanes_multiimg([img], lanes3d, [img3d_inst])
+            vis_img = cv2.resize(vis_img, (1280, 720))
+            refine_video_writer.write(vis_img)
+
+        else:
+            print("merge failed")
+    matching_video_writer.release()
+    print(f"success_num: {success_num}/{len(files)}")

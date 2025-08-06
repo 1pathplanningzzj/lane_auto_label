@@ -121,6 +121,10 @@ class AutoLabeler:
                 fusion_type = task_params.get('fusion_type')
                 task = LaneFusionTaskFactory.create_task(
                     task_type=fusion_type,
+                    fix_z=task_params.get('fix_z', True),
+                    trans3d_distance_threshold=task_params.get('trans3d_distance_threshold', 0.2),
+                    trans3d_z_tolerance=task_params.get('trans3d_z_tolerance', 0.1),
+                    trans2d_distance_threshold=task_params.get('trans2d_distance_threshold', 10),
                     name=f"lane_fusion_{task_name}",
                     optimize=task_params.get('optimize', True),
                     vis=task_params.get('vis', True),

@@ -34,9 +34,16 @@ class LaneFusionTask3D(BaseLaneFusionTask):
     right = 20
     up = 5
     down = 0
-    fix3d = True
-    trans3d_distance_threshold = 0.02
+
+    fix_z = True
+    trans3d_distance_threshold = 0.2
     trans3d_z_tolerance = 0.1
+
+    def __init__(self, name, **kwargs):
+        super().__init__(name, **kwargs)
+        self.fix_z = kwargs.get("fix_z", True)
+        self.trans3d_distance_threshold = kwargs.get("trans3d_distance_threshold", 0.2)
+        self.trans3d_z_tolerance = kwargs.get("trans3d_z_tolerance", 0.1)
 
     def get_lane_directory(self, scene_dir):
         """获取3D车道线数据目录"""
@@ -55,14 +62,14 @@ class LaneFusionTask3D(BaseLaneFusionTask):
                                 x_min=self.filter_range_x_min, x_max=self.filter_range_x_max, 
                                 y_min=self.filter_range_y_min, y_max=self.filter_range_y_max, 
                                 z_min=self.filter_range_z_min, z_max=self.filter_range_z_max)
-
-        if self.fix3d:
+        if self.fix_z:
             # 查询点云数据
             pcd = pp_db.query_pc(ts, 
                                 left=self.left, right=self.right, 
                                 front=self.front, back=self.back, 
                                 up=self.up, down=self.down, 
                                 time_range=600)
+            pcd = pcd[pcd[:, 4] == 1]  # use ground pts
             res_lanes = trans3d_to_3d(res_lanes, pcd, img3d_inst, 
                                       distance_threshold=self.trans3d_distance_threshold, 
                                       z_tolerance=self.trans3d_z_tolerance)

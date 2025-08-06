@@ -124,6 +124,9 @@ class BaseLaneFusionTask(task.Task, ABC):
             if not os.path.exists(pc_db_path):
                 raise FileNotFoundError(f"PCDB not found: {pc_db_path}")
             pp_db = PPDB(pc_db_path)
+            print(f"pp_db.set_ground() start")
+            pp_db.set_ground()
+            print(f"pp_db.set_ground() done")
             
             # 图像3D实例
             img3d_inst = IMG3D(json.load(open(os.path.join(scene_dir, "calibs/camera11_0_compressed.json"), "r")))

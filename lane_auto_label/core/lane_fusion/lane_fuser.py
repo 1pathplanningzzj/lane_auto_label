@@ -21,7 +21,7 @@ from trunk_lane_devkit.utils import pack_img3d_params, \
     transform_laneline_points_to_local, transform_laneline_points_to_global
 from trunk_lane_devkit.visualizer import LaneVisualizer
 
-from lane_auto_label.core.lane_fusion.utils import filter_range, distance, calculate_overlap
+from lane_auto_label.core.lane_fusion.utils import filter_range, distance, calculate_overlap, overlap_with_same_direction_distance
 
 
 class LaneFusionBase:
@@ -881,6 +881,8 @@ class LaneFusionBase:
                 dist = distance(new_pts, existing_points, "hausdorff")
             elif self.distance_calc_type == "percent_chamfer":
                 dist = distance(new_pts, existing_points, "percent_chamfer", self.distance_percentage)
+            elif self.distance_calc_type == "overlap_with_same_direction":
+                dist = overlap_with_same_direction_distance(new_pts, existing_points)
             else:
                 # 默认使用Hausdorff距离
                 dist = distance(new_pts, existing_points, "hausdorff")

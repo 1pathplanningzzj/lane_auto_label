@@ -30,7 +30,7 @@ tasks:
       device_id: 0
       output_dir: "lane_autolabel/lane_infer_3d"
       vis_dir: "lane_autolabel/lane_infer_vis_3d"
-    
+
   # 车道线融合任务
   lane_fusion:
     name: "LaneFusionTask"
@@ -38,6 +38,12 @@ tasks:
     type: "lane_fusion"
     params:
       fusion_type: "3d"
+      fix_z: true
+      trans3d_distance_threshold: 0.1  # unit: meter, for 3d_to_3d
+      trans3d_z_tolerance: 0.1  # unit: meter, for 3d_to_3d
+      # 2d_to_3d
+      trans2d_distance_threshold: 10  # unit: pixel, for 2d_to_3d
+
       optimize: true
       vis: true
       accumulate: 10
@@ -53,13 +59,13 @@ tasks:
       match_threshold: 0.2
       min_match_points: 5
       # 距离计算参数
-      distance_calc_type: "percent_chamfer"  # "hausdorff", "percent_chamfer"
+      distance_calc_type: "percent_chamfer" # "overlap_with_same_direction" # "hausdorff", "percent_chamfer"
       distance_percentage: 0.8  # 百分比Chamfer距离的百分比参数
       overlap_threshold: 0.5  # 重叠度计算阈值
       cost_weight: 0.5  # 综合成本权重
       frame_step: 1
       output_dir: "lane_autolabel"
-      time_clips: [[0.0, 0.25], [0.2, 0.5], [0.45, 0.75], [0.7, 1.0]]
+      # time_clips: [[0.0, 0.25], [0.2, 0.5], [0.45, 0.75], [0.7, 1.0]]
       # 调试参数
       debug_mode: true  # 是否启用调试输出
       print_cost_matrix: true  # 是否打印成本矩阵
