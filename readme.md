@@ -18,7 +18,14 @@ lane auto label 是一个用于自动标注车道线的工具，支持点云数�
     ```bash
     pip install -r requirements.txt
     ```
-    ! 注意requirements中包括部分trunk libs，需要按照需求进行手动安装如mergefile, trajdb, ppdb, img3d
+    ! 注意requirements中包括部分trunk libs，需要按照需求进行手动安装
+    * mergefile
+    * trajdb
+    * ppdb
+    * img3d
+    * trunk_lane_devkit
+    * tk_lane_infer
+    * lane_autolabel_vma
     
 
 ## 使用方法
