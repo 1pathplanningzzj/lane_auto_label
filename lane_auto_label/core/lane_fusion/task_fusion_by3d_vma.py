@@ -1,0 +1,218 @@
+import os
+import json
+from tqdm import tqdm
+import yaml
+import numpy as np
+from taskflow import task
+from taskflow.types import failure
+import logging
+
+from trajdb import PoseDB
+from ppdb import PPDB
+from img3d import IMG3D
+from trunk_lane_devkit import LaneLine, LinePt
+from trunk_lane_devkit.utils import pack_img3d_params, \
+    transform_laneline_points_to_local, transform_laneline_points_to_global
+from trunk_lane_devkit.visualizer import LaneVisualizer
+from trunk_lane_devkit.data_type import LaneLine, LaneLineType
+
+from lane_auto_label.core.lane_fusion.utils import filter_range, trans3d_to_3d
+from lane_auto_label.core.lane_fusion.fuser import LaneFusionVMA
+from lane_auto_label.core.lane_fusion.base_fusion_task import BaseLaneFusionTask
+from lane_auto_label.utils.utils import interpolate_line_shapely
+
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(levelname)s - %(message)s',
+    datefmt='%Y-%m-%d %H:%M:%S'
+    )
+
+class LaneFusionTask3D_VMA(BaseLaneFusionTask):
+    def __init__(self, name, **kwargs):
+        super().__init__(name, **kwargs)
+        self.fix_z = kwargs.get("fix_z", True)
+        self.trans3d_distance_threshold = kwargs.get("trans3d_distance_threshold", 0.2)
+        self.trans3d_z_tolerance = kwargs.get("trans3d_z_tolerance", 0.1)
+        self.infer_res_dir = kwargs.get("infer_res_dir")
+        
+        self.filter_range_x_min = kwargs.get("", 0)
+        self.filter_range_x_max = kwargs.get("", 40)
+        self.filter_range_y_min = kwargs.get("", -20)
+        self.filter_range_y_max = kwargs.get("", 20)
+        self.filter_range_z_min = kwargs.get("", -5)
+        self.filter_range_z_max = kwargs.get("", 5)
+
+        self.front = kwargs.get("", 40)
+        self.back = kwargs.get("", 0)
+        self.left = kwargs.get("", 20)
+        self.right = kwargs.get("", 20)
+        self.up = kwargs.get("", 5)
+        self.down = kwargs.get("", 0)
+        
+    def initialize_fuser(self, **kwargs):
+        self.fuser = LaneFusionVMA(**kwargs)
+
+    def get_lane_directory(self, scene_dir):
+        return os.path.join(scene_dir, self.infer_res_dir)
+
+    def preprocess_lanes(self, lanes):
+        """ crop to roi range """
+        # clip range 
+        res_lanes=filter_range(lanes, 
+                                x_min=self.filter_range_x_min, x_max=self.filter_range_x_max, 
+                                y_min=self.filter_range_y_min, y_max=self.filter_range_y_max, 
+                                z_min=self.filter_range_z_min, z_max=self.filter_range_z_max)
+
+        return res_lanes
+    
+    def execute(self, *args, **kwargs):
+        """
+            Execute lane fusion task following these steps:
+            1. Execute line fusion for each line_type
+            2. Optimize global fused lines
+                ** remove outlier points
+            3. Refine intersecting lines
+                ** determine connected lines
+                ** add center point as new intersection point for connected line group
+                ** refine parts of lines near center point
+                ** connect lines with the same attributes (line_type)
+                ** assign ids
+            4. Visualize on overall pcd map
+            5. Generate pseudo labels
+        """
+        # ============== initialize ===============
+        optimize = kwargs.get('optimize')
+        vis = kwargs.get('vis')
+        
+        scene_dir = kwargs.get('scene_dir')
+        if not scene_dir:
+            raise ValueError("scene_dir is required")
+        # out_dir = kwargs.get('out_dir')
+        # # if not out_dir:
+        # #     raise ValueError("out_dir is required")
+        
+        vis_dir = kwargs.get("vis_dir")
+        vis_dir = os.path.join(scene_dir, vis_dir)
+        os.makedirs(vis_dir, exist_ok=True)
+        
+        infer_res_dir = self.get_lane_directory(scene_dir)
+        if not os.path.exists(infer_res_dir):
+            raise FileNotFoundError(f"Lane directory not found: {infer_res_dir}")
+        infer_res_files = sorted([os.path.join(infer_res_dir, f) \
+            for f in os.listdir(infer_res_dir) if f.endswith(".json")])
+        
+        pose_db_path = os.path.join(scene_dir, "reconstruction/posedb")
+        if not os.path.exists(pose_db_path):
+            raise FileNotFoundError(f"PoseDB not found: {pose_db_path}")
+        pose_db = PoseDB(pose_db_path)
+        
+        pcd_path = os.path.join(scene_dir, "annotation_raw_data/merged.pcd")
+        
+        # ============== 1. Fuse ===============
+        ## collect lane info for each linetype
+        frames_info_all_linetypes = {
+            LaneLineType.UNKNOWN: {},
+            LaneLineType.SINGLE_SOLID: {},
+            LaneLineType.SINGLE_DASHED: {},
+        } # {linetype: {ts: {pose, lanes}}}
+        
+        for infer_res_file in infer_res_files:
+            # obtain pose info
+            ts = int(os.path.splitext(os.path.basename(infer_res_file))[0])
+            try:
+                pose = pose_db.get(ts + kwargs.get("timeshift", 0))
+            except Exception as e:
+                print(f"Error getting pose for {ts}: {e}")
+                continue
+            # if not pose.status: # ?
+            #     continue
+            
+            # obtain lane info for each linetype
+            with open(infer_res_file, "r") as f:
+                frame_json_info = json.load(f)
+                
+            frame_info_all_linetypes = {
+                LaneLineType.UNKNOWN: [],
+                LaneLineType.SINGLE_SOLID: [],
+                LaneLineType.SINGLE_DASHED: [],
+            } # {linetype: lanes}
+            
+            for lane_info in frame_json_info:
+                lane = LaneLine.from_dict(lane_info)
+                if lane._line_type in frames_info_all_linetypes.keys():
+                    frame_info_all_linetypes[lane._line_type].append(lane)
+            for linetype in frames_info_all_linetypes.keys():
+                frames_info_all_linetypes[linetype].update({
+                    ts: {"pose": pose, "lanes": frame_info_all_linetypes[linetype]}
+                })
+        
+        ## fuse processing
+        lines_all = []      
+        for linetype, frames_info_per_linetype in frames_info_all_linetypes.items():
+            self.fuser.reset()
+            frames_info_per_linetype = dict(sorted(frames_info_per_linetype.items(), 
+                                              key=lambda x: x[0])) # sort by ts
+            for ts, frame_info_per_linetype in tqdm(frames_info_per_linetype.items(),
+                                           desc=f"Excuting lane fusion on {str(linetype)}"):
+                
+                pose = frame_info_per_linetype["pose"]
+                lanes = frame_info_per_linetype["lanes"]
+                
+                lanes = self.preprocess_lanes(lanes)
+                self.fuser.add_frame(lanes, pose.data)
+            
+            # save gloabal lines  
+            lines_per_linetype, _ = self.fuser.get_static_map() # List[np.ndarray], shape [N, ..., 3]
+            for line in lines_per_linetype:
+                # interpolate
+                # line = self.fuser._interp_line(line)
+                line = interpolate_line_shapely(
+                    line, spacing=kwargs.get("interp_interval"))
+                # convert to LaneLine
+                pts = [LinePt(*pt) for pt in line]
+                line_tk = LaneLine(pts=pts, line_type=linetype)
+                lines_all.append(line_tk)
+                
+        # import pdb; pdb.set_trace()
+        
+        # ============== 2. Optimize ===============
+        # !: Have been optimized before in inference. Skip temporally.
+        if optimize:
+            pass
+        
+        # ====== 3. Refine intersecting lines ======
+        # todo(rui): implement
+        
+        
+        # ============== 4. Visualize ===============
+        # if vis:
+        #     self.fuser.vis_static_map_on_pcd(lines_all, pcd_path, vis_dir)
+        
+        # ======== 5. Generate pseudo labels ========
+        generate_frame_step = kwargs.get("generate_frame_step", 1)
+        generate_roi_range = kwargs.get(" generate_roi_range", [0, 150, -20, 20, -10, 10])
+        self.fuser.vis_static_map_on_img(lines_all, scene_dir, generate_frame_step, generate_roi_range)
+        
+        
+
+
+if __name__ == "__main__":
+    scene_dir="/home/zhurui/nas317_103/data_extraction/0656/0701/data/ramps/manual/TAD_front_lidar_2025-07-01-16-09-00_80_all.bag"
+    out_dir="/home/zhurui/nas317_103/data_extraction/0656/0701/data/ramps/manual/TAD_front_lidar_2025-07-01-16-09-00_80_all.bag/lane_autolabel"
+    
+    pipeline_config_path = "lane_auto_label/config/autolabeler_pipeline_vma.yaml"
+    with open(pipeline_config_path, 'r') as f:
+        pipeline_configs = yaml.safe_load(f)
+    params = pipeline_configs["tasks"]["lane_fusion"]["params"]
+    
+    
+    fusion_task = LaneFusionTask3D_VMA(
+        name="lane_fusion_3d",
+        **params
+    )
+    
+    result = fusion_task.execute(
+        scene_dir=scene_dir,
+        **params
+    )
+    print(result)

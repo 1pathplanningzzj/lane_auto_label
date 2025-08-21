@@ -38,6 +38,8 @@ tasks:
     type: "lane_fusion"
     params:
       fusion_type: "3d"
+      infer_res_dir: "lane_autolabel/lane_infer_3d"
+
       fix_z: true
       trans3d_distance_threshold: 0.1  # unit: meter, for 3d_to_3d
       trans3d_z_tolerance: 0.1  # unit: meter, for 3d_to_3d
@@ -47,7 +49,8 @@ tasks:
       optimize: true
       vis: true
       accumulate: 10
-      distance_threshold: 1.0
+      cost_threshold: 2.0
+      merge_dist_threshold: 1.0
       # weight for coordinate xyz while kdtree fusing
       x_weight: 0.5
       y_weight: 1.0

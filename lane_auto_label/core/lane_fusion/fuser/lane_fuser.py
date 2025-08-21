@@ -55,6 +55,8 @@ class LaneFusionBase:
                  debug_mode=False,
                  print_cost_matrix=False,
                  print_matching_details=False,
+                 *args,
+                 **kwargs,
                  ):
         """
         初始化车道线融合器基类
@@ -88,6 +90,8 @@ class LaneFusionBase:
         self.z_range = z_range
         self.match_threshold = match_threshold
         self.min_match_points = min_match_points
+        self.cost_threshold = kwargs.get("cost_threshold")
+        self.merge_dist_threshold = kwargs.get("merge_dist_threshold")
         
         # 距离计算参数
         self.distance_calc_type = distance_calc_type
@@ -109,7 +113,8 @@ class LaneFusionBase:
         print(f"  distance_percentage: {self.distance_percentage}")
         print(f"  overlap_threshold: {self.overlap_threshold}")
         print(f"  cost_weight: {self.cost_weight}")
-        print(f"  distance_threshold: {self.distance_threshold}")
+        print(f"  cost_threshold: {self.cost_threshold}")
+        print(f"  merge_dist_threshold: {self.merge_dist_threshold}")
         print(f"  accumulation_threshold: {self.accumulation_threshold}")
         print(f"  x_weight: {self.x_weight}")
         print(f"  y_weight: {self.y_weight}")
@@ -218,7 +223,7 @@ class LaneFusionBase:
                 
                 # 过滤匹配结果，只保留匹配度足够高的
                 matched_pairs = []
-                cost_threshold = self.distance_threshold * 2.0  # 可以根据需要调整
+                cost_threshold = self.cost_threshold
                 # print(f"=== 匈牙利算法匹配 ===")
                 # print(f"  cost_threshold: {cost_threshold}")
                 # print(f"  distance_threshold: {self.distance_threshold}")
@@ -302,13 +307,18 @@ class LaneFusionBase:
             # 创建带Z缩放的查询点
             weighted_point = [point[0], point[1], point[2] * self.z_weight]
             dist, idx = existing_tree.query(weighted_point, k=1, distance_upper_bound=self.distance_threshold)
-            if dist < self.distance_threshold:
+            if dist < self.merge_dist_threshold:
                 pid = self.lines[lane_id][idx]
                 x, y, z, count = self.global_points[pid]
                 
                 # 更新Z坐标采用加权平均，保持XY不变
-                new_z = (z * count + point[2]) / (count + 1)
-                self.global_points[pid] = (x, y, new_z, count + 1)
+                # new_z = (z * count + point[2]) / (count + 1)
+                # self.global_points[pid] = (x, y, new_z, count + 1)
+                
+                new_x = (x  + point[0]) / 2
+                new_y = (y  + point[1]) / 2
+                new_z = (z  + point[2]) / 2
+                self.global_points[pid] = (new_x, new_y, new_z, count + 1)
             else:
                 # 创建新点
                 self.global_points[self.point_counter] = (point[0], point[1], point[2], 1)

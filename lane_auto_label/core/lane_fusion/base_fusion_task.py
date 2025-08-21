@@ -14,7 +14,7 @@ from trunk_lane_devkit.utils import pack_img3d_params, \
 from trunk_lane_devkit.visualizer import LaneVisualizer
 from trunk_lane_devkit.data_type import LaneLine
 
-from lane_auto_label.core.lane_fusion.lane_fuser import LaneFusionBase
+from lane_auto_label.core.lane_fusion.fuser.lane_fuser import LaneFusionBase
 
 
 class BaseLaneFusionTask(task.Task, ABC):
@@ -41,6 +41,9 @@ class BaseLaneFusionTask(task.Task, ABC):
             print(f"  {key}: {value}")
         print(f"=====================================")
         
+        self.initialize_fuser(**kwargs)
+        
+    def initialize_fuser(self, **kwargs):
         # 初始化fuser
         self.fuser = LaneFusionBase(
             accumulation_threshold=kwargs.get('accumulate', 10), 

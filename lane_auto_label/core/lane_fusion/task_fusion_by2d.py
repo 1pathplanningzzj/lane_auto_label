@@ -13,7 +13,7 @@ from trunk_lane_devkit.utils import pack_img3d_params, \
 from trunk_lane_devkit.visualizer import LaneVisualizer
 from trunk_lane_devkit.data_type import LaneLine
 
-from lane_auto_label.core.lane_fusion.lane_fuser import LaneFusionBase
+from lane_auto_label.core.lane_fusion.fuser.lane_fuser import LaneFusionBase
 from lane_auto_label.core.lane_fusion.utils import trans2d_to_3d
 from lane_auto_label.core.lane_fusion.base_fusion_task import BaseLaneFusionTask
 

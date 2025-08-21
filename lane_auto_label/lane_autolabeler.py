@@ -20,6 +20,7 @@ from taskflow import task
 from taskflow.patterns import linear_flow as lf
 
 from lane_auto_label.core.lane_infer.task_condalanenet_infer import CondaLaneDetectionTask
+from lane_auto_label.core.lane_infer.task_vma_infer import VMADetectionTask
 from lane_auto_label.core.lane_infer.task_bevlanedet_infer import BEVLaneDetectionTask
 from lane_auto_label.core.lane_fusion.fusion_task_factory import LaneFusionTaskFactory
 from lane_auto_label.core.attr_fusion.task_attr_fusion import AttrFusionTask
@@ -116,30 +117,39 @@ class AutoLabeler:
                 )
                 self.tasks.append((task_name, task, task_params))
                 
+            elif task_type == 'vma_lane_infer':
+                task = VMADetectionTask(
+                    config_path=task_params.get('config_path'),
+                    img_topic=task_params.get('img_topic', 'camera11_0_compressed'),
+                    name=f"vma_lane_inference_{task_name}"
+                )
+                self.tasks.append((task_name, task, task_params))
+                
             elif task_type == 'lane_fusion':
                 # 使用工厂模式创建融合任务
                 fusion_type = task_params.get('fusion_type')
                 task = LaneFusionTaskFactory.create_task(
                     task_type=fusion_type,
-                    fix_z=task_params.get('fix_z', True),
-                    trans3d_distance_threshold=task_params.get('trans3d_distance_threshold', 0.2),
-                    trans3d_z_tolerance=task_params.get('trans3d_z_tolerance', 0.1),
-                    trans2d_distance_threshold=task_params.get('trans2d_distance_threshold', 10),
                     name=f"lane_fusion_{task_name}",
-                    optimize=task_params.get('optimize', True),
-                    vis=task_params.get('vis', True),
-                    accumulate=task_params.get('accumulate', 10),
-                    distance_threshold=task_params.get('distance_threshold', 0.3),
-                    z_weight=task_params.get('z_weight', 1.0),
-                    # 距离计算参数
-                    distance_calc_type=task_params.get('distance_calc_type', 'hausdorff'),
-                    distance_percentage=task_params.get('distance_percentage', 0.8),
-                    overlap_threshold=task_params.get('overlap_threshold', 0.5),
-                    cost_weight=task_params.get('cost_weight', 0.5),
-                    # 调试参数
-                    debug_mode=task_params.get('debug_mode', False),
-                    print_cost_matrix=task_params.get('print_cost_matrix', False),
-                    print_matching_details=task_params.get('print_matching_details', False)
+                    **task_params,
+                    # fix_z=task_params.get('fix_z', True),
+                    # trans3d_distance_threshold=task_params.get('trans3d_distance_threshold', 0.2),
+                    # trans3d_z_tolerance=task_params.get('trans3d_z_tolerance', 0.1),
+                    # trans2d_distance_threshold=task_params.get('trans2d_distance_threshold', 10),
+                    # optimize=task_params.get('optimize', True),
+                    # vis=task_params.get('vis', True),
+                    # accumulate=task_params.get('accumulate', 10),
+                    # distance_threshold=task_params.get('distance_threshold', 0.3),
+                    # z_weight=task_params.get('z_weight', 1.0),
+                    # # 距离计算参数
+                    # distance_calc_type=task_params.get('distance_calc_type', 'hausdorff'),
+                    # distance_percentage=task_params.get('distance_percentage', 0.8),
+                    # overlap_threshold=task_params.get('overlap_threshold', 0.5),
+                    # cost_weight=task_params.get('cost_weight', 0.5),
+                    # # 调试参数
+                    # debug_mode=task_params.get('debug_mode', False),
+                    # print_cost_matrix=task_params.get('print_cost_matrix', False),
+                    # print_matching_details=task_params.get('print_matching_details', False)
                 )
                 self.tasks.append((task_name, task, task_params))
                 
@@ -182,67 +192,68 @@ class AutoLabeler:
         Returns:
             执行结果字典
         """
-        try:
-            self.logger.info(f"开始自动标注管道，数据集目录: {dataset_dir}")
+        # try:
+        self.logger.info(f"开始自动标注管道，数据集目录: {dataset_dir}")
+        
+        # 验证数据集目录
+        if not os.path.exists(dataset_dir):
+            raise ValueError(f"数据集目录不存在: {dataset_dir}")
+        # import pdb; pdb.set_trace()
+        
+        # 直接执行任务，不使用TaskFlow
+        results = []
+        
+        self.logger.info(f"任务列表: {[task_name for task_name, _, _ in self.tasks]}")
+        
+        for task_name, task_instance, task_params in self.tasks:
+            self.logger.info(f"执行任务: {task_name}")
             
-            # 验证数据集目录
-            if not os.path.exists(dataset_dir):
-                raise ValueError(f"数据集目录不存在: {dataset_dir}")
-            
-            # 直接执行任务，不使用TaskFlow
-            results = []
-            
-            self.logger.info(f"任务列表: {[task_name for task_name, _, _ in self.tasks]}")
-            
-            for task_name, task_instance, task_params in self.tasks:
-                self.logger.info(f"执行任务: {task_name}")
+            if task_name == 'lane_inference_2d':
+                # 2D车道线推理任务
+                result = task_instance.execute(dataset_dir=dataset_dir, **task_params)
+                results.append(result)
                 
-                if task_name == 'lane_inference_2d':
-                    # 2D车道线推理任务
-                    result = task_instance.execute(dataset_dir=dataset_dir, **task_params)
-                    results.append(result)
-                    
-                elif task_name == 'lane_inference_3d':
-                    # 3D车道线推理任务
-                    result = task_instance.execute(dataset_dir=dataset_dir, **task_params)
-                    results.append(result)
-                    
-                elif task_name == 'lane_fusion':
-                    # 车道线融合任务
-                    scene_dir = dataset_dir
-                    out_dir = os.path.join(dataset_dir, self.config['output']['base_dir'])
-                    result = task_instance.execute(
-                        scene_dir=scene_dir,
-                        out_dir=out_dir,
-                        **task_params
-                    )
-                    results.append(result)
-                    
-                elif task_name == 'attr_fusion':
-                    # 属性融合任务
-                    scene_dir = dataset_dir
-                    result = task_instance.execute(
-                        scene_dir=scene_dir,
-                        **task_params
-                    )
-                    results.append(result)
+            elif task_name == 'lane_inference_3d':
+                # 3D车道线推理任务
+                result = task_instance.execute(dataset_dir=dataset_dir, **task_params)
+                results.append(result)
+                
+            elif task_name == 'lane_fusion':
+                # 车道线融合任务
+                scene_dir = dataset_dir
+                out_dir = os.path.join(dataset_dir, self.config['output']['base_dir'])
+                result = task_instance.execute(
+                    scene_dir=scene_dir,
+                    out_dir=out_dir,
+                    **task_params
+                )
+                results.append(result)
+                
+            elif task_name == 'attr_fusion':
+                # 属性融合任务
+                scene_dir = dataset_dir
+                result = task_instance.execute(
+                    scene_dir=scene_dir,
+                    **task_params
+                )
+                results.append(result)
+        
+        self.logger.info("自动标注管道执行完成")
+        
+        return {
+            'status': 'success',
+            'dataset_dir': dataset_dir,
+            'tasks_executed': len(self.tasks),
+            'results': results
+        }
             
-            self.logger.info("自动标注管道执行完成")
-            
-            return {
-                'status': 'success',
-                'dataset_dir': dataset_dir,
-                'tasks_executed': len(self.tasks),
-                'results': results
-            }
-            
-        except Exception as e:
-            self.logger.error(f"自动标注管道执行失败: {e}")
-            return {
-                'status': 'failed',
-                'error': str(e),
-                'dataset_dir': dataset_dir
-            }
+        # except Exception as e:
+        #     self.logger.error(f"自动标注管道执行失败: {e}")
+        #     return {
+        #         'status': 'failed',
+        #         'error': str(e),
+        #         'dataset_dir': dataset_dir
+        #     }
     
     def get_task_status(self) -> Dict[str, Any]:
         """获取任务状态信息"""

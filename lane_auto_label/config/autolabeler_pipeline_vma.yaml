@@ -1,0 +1,109 @@
+name: "autolabeler_pipeline_vma"
+description: "车道线自动标注管道配置"
+
+# 管道配置
+pipeline:
+  name: "lane_autolabeler_pipeline_vma"
+  version: "1.0"
+  
+# 任务配置
+tasks:
+  # 3D车道线推理任务
+  lane_inference_3d:
+    name: "VMADetectionTask"
+    enabled: true
+    type: "vma_lane_infer"
+    params:
+      config_path: null # todo(rui): add vma data generator config
+      img_topic: "camera11_0_compressed"
+      output_dir: "lane_autolabel/vma_infer"
+      vis_dir: "lane_autolabel/vma_infer_vis"
+      proj2img: true
+      vis_proj2img_dir:  "lane_autolabel/vma_infer_vis_proj2img"
+
+      postprocess_interp_interval: 0.2 # unit: meter
+      postprocess_outlier_k_mad: 2.5
+
+  # 车道线融合任务
+  lane_fusion:
+    name: "LaneFusionTask"
+    enabled: true
+    type: "lane_fusion"
+    params:
+      fusion_type: "3d_vma"
+
+      timeshift: 100000000 # ns
+      # ========== for fusion excuter ==============
+      infer_res_dir: "lane_autolabel/vma_infer_test"
+
+      ### roi range
+      filter_range_x_min: 0
+      filter_range_x_max: 50
+      filter_range_y_min: -30
+      filter_range_y_max: 30
+      filter_range_z_min: -10
+      filter_range_z_max: 10
+
+      # =============for fuser ===================
+      # ------------ output -------------------
+      infer_res_dir: "lane_autolabel/vma_infer"
+      vis_dir: "lane_autolabel/vma_fusion_vis"
+      output_label_dir:  "lane_autolabel/vma_label_dir"
+      output_label_vis_dir:  "lane_autolabel/vma_label_vis_dir"
+
+      # ------------ pipeline -------------------
+      optimize: false
+      vis: true
+      
+      # ------------ fuse param -------------------
+      accumulate: -1 # !: useless for vma
+      cost_threshold: 1
+      merge_dist_threshold: 0.4
+      # weight for coordinate xyz while kdtree fusing
+      x_weight: 0.5
+      y_weight: 1.0
+      z_weight: 0 # !: lack of z info, assume z=0 in each ego-referred frame
+      # roi cut for kdtree search in a single ego_referred frame
+      x_range: [0, 50]
+      y_range: [-20, 20]
+      z_range: [-5, 5]
+      match_threshold: 10 # !: useless
+      min_match_points: 5 # !: useless
+      # 距离计算参数
+      distance_calc_type: "percent_chamfer" # "overlap_with_same_direction" # "hausdorff", "percent_chamfer"
+      distance_percentage: 0.8  # 百分比Chamfer距离的百分比参数
+      overlap_threshold: 0.5  # 重叠度计算阈值
+      cost_weight: 0.5  # 综合成本权重
+      frame_step: 1
+      output_dir: "lane_autolabel"
+      # interp interval after fusing
+      interp_interval: 0.5 # [m]
+      # 调试参数
+      debug_mode: true  # 是否启用调试输出
+      print_cost_matrix: true  # 是否打印成本矩阵
+      print_matching_details: true  # 是否打印匹配详情
+
+      # ------ generate label to single img ------------
+      generate_frame_step: 4
+      generate_roi_range: [0, 150, -20, 20, -10, 10]
+      
+# 数据配置
+data:
+  dataset_dir: ""  # 运行时指定
+  calib_dir: "calibs"
+  img_dir: "img"
+  reconstruction_dir: "reconstruction"
+  # timeshift: 100000000 # ns
+
+# 输出配置
+output:
+  base_dir: "lane_autolabel"
+  save_visualization: true
+  save_json: true
+  save_static_map: true
+
+# 日志配置
+logging:
+  level: "INFO"
+  log_dir: "logs"
+  enable_file_logging: true 

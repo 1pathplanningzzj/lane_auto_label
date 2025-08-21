@@ -15,39 +15,36 @@ from trunk_lane_devkit.visualizer import LaneVisualizer
 from trunk_lane_devkit.data_type import LaneLine
 
 from lane_auto_label.core.lane_fusion.utils import filter_range, trans3d_to_3d
-from lane_auto_label.core.lane_fusion.lane_fuser import LaneFusionBase
+from lane_auto_label.core.lane_fusion.fuser.lane_fuser import LaneFusionBase
 from lane_auto_label.core.lane_fusion.base_fusion_task import BaseLaneFusionTask
 
 
 class LaneFusionTask3D(BaseLaneFusionTask):
     """3D车道线融合任务，继承自BaseLaneFusionTask"""
-    filter_range_x_min = 0
-    filter_range_x_max = 40
-    filter_range_y_min = -20
-    filter_range_y_max = 20
-    filter_range_z_min = -5
-    filter_range_z_max = 5
-
-    front = 40
-    back = 0
-    left = 20
-    right = 20
-    up = 5
-    down = 0
-
-    fix_z = True
-    trans3d_distance_threshold = 0.2
-    trans3d_z_tolerance = 0.1
-
     def __init__(self, name, **kwargs):
         super().__init__(name, **kwargs)
         self.fix_z = kwargs.get("fix_z", True)
         self.trans3d_distance_threshold = kwargs.get("trans3d_distance_threshold", 0.2)
         self.trans3d_z_tolerance = kwargs.get("trans3d_z_tolerance", 0.1)
+        self.infer_res_dir = kwargs.get("infer_res_dir")
+        
+        self.filter_range_x_min = kwargs.get("", 0)
+        self.filter_range_x_max = kwargs.get("", 40)
+        self.filter_range_y_min = kwargs.get("", -20)
+        self.filter_range_y_max = kwargs.get("", 20)
+        self.filter_range_z_min = kwargs.get("", -5)
+        self.filter_range_z_max = kwargs.get("", 5)
+
+        self.front = kwargs.get("", 40)
+        self.back = kwargs.get("", 0)
+        self.left = kwargs.get("", 20)
+        self.right = kwargs.get("", 20)
+        self.up = kwargs.get("", 5)
+        self.down = kwargs.get("", 0)
 
     def get_lane_directory(self, scene_dir):
         """获取3D车道线数据目录"""
-        return os.path.join(scene_dir, "lane_autolabel/lane_infer_3d")
+        return os.path.join(scene_dir, self.infer_res_dir)
 
     def preprocess_lanes(self, ts, lanes, pp_db, img3d_inst):
         """

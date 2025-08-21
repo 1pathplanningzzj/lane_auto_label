@@ -1,5 +1,4 @@
-from lane_auto_label.core.lane_fusion.task_fusion_by2d import LaneFusionTask2D
-from lane_auto_label.core.lane_fusion.task_fusion_by3d import LaneFusionTask3D
+from lane_auto_label.core.lane_fusion import *
 
 
 class LaneFusionTaskFactory:
@@ -25,6 +24,8 @@ class LaneFusionTaskFactory:
             return LaneFusionTask2D(name, **kwargs)
         elif task_type.lower() == '3d':
             return LaneFusionTask3D(name, **kwargs)
+        elif task_type.lower() == '3d_vma':
+            return LaneFusionTask3D_VMA(name, **kwargs)
         else:
             raise ValueError(f"Unsupported task type: {task_type}. Supported types: '2d', '3d'")
     

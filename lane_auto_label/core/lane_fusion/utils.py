@@ -414,7 +414,7 @@ def filter_range(lane_lines: List[LaneLine],
                         (pts[:, 2] > z_min) & (pts[:, 2] < z_max)
         valid_pts = pts[valid_mask]
         lane_lines[idx]._pts = [LinePt(x, y, z) for x, y, z in zip(valid_pts[:, 0], valid_pts[:, 1], valid_pts[:, 2])]
-        if len(valid_pts)==0:
+        if len(valid_pts)<2:
             continue
         res_lane_lines.append(lane_lines[idx])
     return res_lane_lines
