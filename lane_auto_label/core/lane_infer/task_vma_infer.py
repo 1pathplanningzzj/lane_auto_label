@@ -275,6 +275,8 @@ class VMADetectionTask(task.Task):
         # # import pdb; pdb.set_trace()
         
         # ![new method]
+        line = np.array(line)
+        x, y = line[:, 0], line[:, 1]
         pts = np.vstack([x, y, np.ones_like(x)])
         M_cropped2ego = data_info["M_cropped2ego"]
         pts_trans = M_cropped2ego @ pts
