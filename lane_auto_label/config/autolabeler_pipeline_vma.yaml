@@ -8,21 +8,21 @@ pipeline:
   
 # 任务配置
 tasks:
-  # 3D车道线推理任务
-  lane_inference_3d:
-    name: "VMADetectionTask"
-    enabled: true
-    type: "vma_lane_infer"
-    params:
-      config_path: null # todo(rui): add vma data generator config
-      img_topic: "camera11_0_compressed"
-      output_dir: "lane_autolabel/vma_infer"
-      vis_dir: "lane_autolabel/vma_infer_vis"
-      proj2img: true
-      vis_proj2img_dir:  "lane_autolabel/vma_infer_vis_proj2img"
+  # # 3D车道线推理任务
+  # lane_inference_3d:
+  #   name: "VMADetectionTask"
+  #   enabled: true
+  #   type: "vma_lane_infer"
+  #   params:
+  #     config_path: null # todo(rui): add vma data generator config
+  #     img_topic: "camera11_0_compressed"
+  #     output_dir: "lane_autolabel/vma_infer"
+  #     vis_dir: "lane_autolabel/vma_infer_vis"
+  #     proj2img: true
+  #     vis_proj2img_dir:  "lane_autolabel/vma_infer_vis_proj2img"
 
-      postprocess_interp_interval: 0.2 # unit: meter
-      postprocess_outlier_k_mad: 2.5
+  #     postprocess_interp_interval: 0.2 # unit: meter
+  #     postprocess_outlier_k_mad: 2.5
 
   # 车道线融合任务
   lane_fusion:
@@ -34,7 +34,6 @@ tasks:
 
       timeshift: 100000000 # ns
       # ========== for fusion excuter ==============
-      infer_res_dir: "lane_autolabel/vma_infer_test"
 
       ### roi range
       filter_range_x_min: 0
@@ -45,10 +44,17 @@ tasks:
       filter_range_z_max: 10
 
       # =============for fuser ===================
+
       # ------------ output -------------------
+      
+      # load from detector res
       infer_res_dir: "lane_autolabel/vma_infer"
-      vis_dir: "lane_autolabel/vma_fusion_vis"
-      output_label_dir:  "lane_autolabel/vma_label_dir"
+
+      # save global annots & vis
+      vis_dir: "lane_autolabel/vma_fusion_res"
+
+      # save pseudo annots on single frame
+      output_label_dir:  "lane_autolabel/vma_label_dir" 
       output_label_vis_dir:  "lane_autolabel/vma_label_vis_dir"
 
       # ------------ pipeline -------------------

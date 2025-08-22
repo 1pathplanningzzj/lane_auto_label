@@ -63,8 +63,31 @@ class LaneFusionVMA(LaneFusionBase):
     #     # same linetype connect
     #     lines = self._assign_id(lines, connections)
     
+    def vis_static_map_plain(self, 
+                              lines_tk: List[LaneLine],
+                              vis_output_dir):
+        """vis overall static map and save the global pseudo gt
+        """
+        
+        lines = [np.array(line.get_pts()).T for line in lines_tk] # [..., N, 3]
+        line_types = [line._line_type.value for line in lines_tk] # [0, 1, 2]
+        
+        color_dict = {0: "y", 1: "r", 2: "b"}
+        plt.figure(figsize=(16, 12), dpi=300)
+        for line, line_type in zip(lines, line_types):
+            plt.plot(line[:, 0], line[:, 1], c=color_dict[line_type], alpha=0.5, lw=1)
+        plt.xlabel("x")
+        plt.ylabel("y")
+        plt.savefig(vis_output_dir+"/autolabel_res_plain.jpg")
+        plt.close()
+        
+        static_map_annot_path = vis_output_dir + "/autolabel_res_annot.json"
+        res = [line.to_dict() for line in lines_tk]
+        with open(static_map_annot_path, "w") as f:
+            json.dump(res, f, indent=4)
+    
     def vis_static_map_on_pcd(self, 
-                              lines: List[LaneLine],
+                              lines_tk: List[LaneLine],
                               pcd_path,
                               vis_output_dir):
         vma_data_generator = VMADataGenerator(generate_z_map=False, 
@@ -72,8 +95,9 @@ class LaneFusionVMA(LaneFusionBase):
         pcd = vma_data_generator.load_pcd(pcd_path)
         pcd_map, _, _ = vma_data_generator.proj_pcd_to_bev(pcd)
         
-        lines = [np.array(line.get_pts()).T for line in lines] # [..., N, 3]
-        line_types = [line._line_type.value for line in lines] # [0, 1, 2]
+        lines = [np.array(line.get_pts()).T for line in lines_tk] # [..., N, 3]
+        line_types = [line._line_type.value for line in lines_tk] # [0, 1, 2]
+        
         cv2.imwrite(vis_output_dir+"/ori.jpg", pcd_map)
         
         for line, line_type in zip(lines, line_types):
@@ -87,7 +111,7 @@ class LaneFusionVMA(LaneFusionBase):
             cv2.circle(pcd_map, (int(pts_x[-1]), int(pts_y[-1])), radius=5, color=color, thickness=-1)
             cv2.polylines(pcd_map, [pts], isClosed=False, color=color, thickness=1)
         
-        cv2.imwrite(vis_output_dir+"/autolabel_res.jpg", pcd_map)
+        cv2.imwrite(vis_output_dir+"/autolabel_res_on_pcd.jpg", pcd_map)
     
     def vis_static_map_on_img(self, 
                               tk_lanes: List[LaneLine], 

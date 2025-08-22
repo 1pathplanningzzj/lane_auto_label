@@ -185,8 +185,10 @@ class LaneFusionTask3D_VMA(BaseLaneFusionTask):
         
         
         # ============== 4. Visualize ===============
-        # if vis:
-        #     self.fuser.vis_static_map_on_pcd(lines_all, pcd_path, vis_dir)
+        if vis:
+            # self.fuser.vis_static_map_on_pcd(lines_all, pcd_path, vis_dir) # !: pcd map's too large to open
+            import pdb; pdb.set_trace()
+            self.fuser.vis_static_map_plain(lines_all, vis_dir)
         
         # ======== 5. Generate pseudo labels ========
         generate_frame_step = kwargs.get("generate_frame_step", 1)
