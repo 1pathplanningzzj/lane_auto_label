@@ -7,6 +7,7 @@ import json
 import numpy as np
 import shutil
 import cv2
+import csv
 from tqdm import tqdm
 from scipy.spatial import KDTree
 from scipy.optimize import linear_sum_assignment
@@ -63,6 +64,27 @@ class LaneFusionVMA(LaneFusionBase):
     #     # same linetype connect
     #     lines = self._assign_id(lines, connections)
     
+    def _load_matched_tses(self, 
+                           matched_csv_abs_path, 
+                           sensor_topic="camera11_0_compressed"
+                           ):
+            matched_tses = []
+            
+            with open(matched_csv_abs_path, 'r') as f:
+                reader = csv.reader(f)
+                header = next(reader)  # Skip header row
+                header = [x.split("/")[-1] for x in header]
+
+                for row in reader:
+                    if len(row) < 2:
+                        continue
+                    for i, ts in enumerate(row, 0):
+                        if header[i] == sensor_topic: 
+                            if ts:
+                                matched_tses.append(ts)
+            
+            return sorted(matched_tses, key=lambda x: int(x))
+    
     def vis_static_map_plain(self, 
                               lines_tk: List[LaneLine],
                               vis_output_dir):
@@ -116,6 +138,7 @@ class LaneFusionVMA(LaneFusionBase):
     def vis_static_map_on_img(self, 
                               tk_lanes: List[LaneLine], 
                               scene_dir,
+                              matched_csv_path=None,
                               frame_step=1,
                               roi_range=[0, 150, -20, 20, -10, 10],
                               time_range=None, 
@@ -127,7 +150,19 @@ class LaneFusionVMA(LaneFusionBase):
         x_min, x_max, y_min, y_max, z_min, z_max = roi_range
         # img_dir
         img_dir = os.path.join(scene_dir, "img/camera11_0_compressed")
-        img_files = sorted([os.path.join(img_dir, f) for f in os.listdir(img_dir) if f.endswith(".jpg")])
+        if matched_csv_path is not None:
+            print("use matched csv to apply lidar sync!")
+            matched_csv_abs_path = os.path.join(scene_dir, matched_csv_path)
+            matched_tses = self._load_matched_tses(matched_csv_abs_path, 
+                                                   "camera11_0_compressed") # str
+            img_files = [os.path.join(img_dir, ts+".jpg") for ts in matched_tses]
+        else:
+            img_files = sorted([os.path.join(img_dir, f) \
+                for f in os.listdir(img_dir) if f.endswith(".jpg")])
+            
+        if time_range is not None:
+            img_files = [img_file for img_file in img_files \
+                if time_range[0] < int(os.path.splitext(os.path.basename(img_file))[0]) <= time_range[1]]
 
         # pose_db
         pose_db_path = os.path.join(scene_dir, "reconstruction/posedb")
@@ -148,10 +183,7 @@ class LaneFusionVMA(LaneFusionBase):
         out_vis_dir = os.path.join(scene_dir, self.output_label_vis_dir)
         if os.path.exists(out_vis_dir):
             shutil.rmtree(out_vis_dir)
-        os.makedirs(out_vis_dir)
-
-        if time_range is not None:
-            img_files = [img_file for img_file in img_files if int(os.path.splitext(os.path.basename(img_file))[0]) >= time_range[0] and int(os.path.splitext(os.path.basename(img_file))[0]) <= time_range[1]]
+        os.makedirs(out_vis_dir) 
         
         for img_file in tqdm(img_files[::frame_step], desc="generate frame gt"):  # 限制显示的帧数
             img = cv2.imread(img_file)
@@ -166,18 +198,6 @@ class LaneFusionVMA(LaneFusionBase):
             # 过滤掉不在视野范围内的车道线
             tmp_tk_lanes = filter_range(tmp_tk_lanes, x_min, x_max, y_min, y_max, z_min, z_max)
             tmp_tk_lanes_res = tmp_tk_lanes
-            # tmp_tk_lanes_res = []
-            # for idx in range(len(tmp_tk_lanes)):
-            #     pts = np.array(tmp_tk_lanes[idx].get_pts()).T
-            #     # pts = pts[pts[:, 0].argsort()]  # 按X坐标排序
-
-            #     if len(pts) < 2:
-            #         continue
-
-            #     pts = interpolate_line_shapely(pts, spacing=0.5)
-            #     interp_pts = [LinePt(*pt) for pt in pts]
-            #     tmp_tk_lanes[idx]._pts = interp_pts
-            #     tmp_tk_lanes_res.append(tmp_tk_lanes[idx])
             
             lane_res = visualizer.visualize_tk_lanes_multiimg(
                 [img], tmp_tk_lanes_res, [calib_img3d],

@@ -8,21 +8,21 @@ pipeline:
   
 # 任务配置
 tasks:
-  # # 3D车道线推理任务
-  # lane_inference_3d:
-  #   name: "VMADetectionTask"
-  #   enabled: true
-  #   type: "vma_lane_infer"
-  #   params:
-  #     config_path: null # todo(rui): add vma data generator config
-  #     img_topic: "camera11_0_compressed"
-  #     output_dir: "lane_autolabel/vma_infer"
-  #     vis_dir: "lane_autolabel/vma_infer_vis"
-  #     proj2img: true
-  #     vis_proj2img_dir:  "lane_autolabel/vma_infer_vis_proj2img"
+  # 3D车道线推理任务
+  lane_inference_3d:
+    name: "VMADetectionTask"
+    enabled: true
+    type: "vma_lane_infer"
+    params:
+      config_path: null # todo(rui): add vma data generator config
+      img_topic: "camera11_0_compressed"
+      output_dir: "lane_autolabel/vma_infer"
+      vis_dir: "lane_autolabel/vma_infer_vis"
+      proj2img: true
+      vis_proj2img_dir:  "lane_autolabel/vma_infer_vis_proj2img"
 
-  #     postprocess_interp_interval: 0.2 # unit: meter
-  #     postprocess_outlier_k_mad: 2.5
+      postprocess_interp_interval: 0.2 # unit: meter
+      postprocess_outlier_k_mad: 2.5
 
   # 车道线融合任务
   lane_fusion:
@@ -46,7 +46,7 @@ tasks:
       # =============for fuser ===================
 
       # ------------ output -------------------
-      
+
       # load from detector res
       infer_res_dir: "lane_autolabel/vma_infer"
 
@@ -90,7 +90,9 @@ tasks:
       print_matching_details: true  # 是否打印匹配详情
 
       # ------ generate label to single img ------------
-      generate_frame_step: 4
+      # !: if null, do not use lidar match; if existing, img fps: 20 -> 10
+      matched_csv_path: "matched.csv" 
+      generate_frame_step: 2
       generate_roi_range: [0, 150, -20, 20, -10, 10]
       
 # 数据配置
