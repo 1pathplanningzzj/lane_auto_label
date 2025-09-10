@@ -266,6 +266,7 @@ class LaneFusionVMA(LaneFusionBase):
         for i in range(len(lines)):
             line_tk = lines_tk[i]
             line_tk.update_pts(lines[i])
+            line_tk._id = i # !: [temp]: simply assign id
             res.append(line_tk)
         
         return res
