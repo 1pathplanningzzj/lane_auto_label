@@ -2,6 +2,7 @@
 from typing import Tuple, List, Dict
 import os 
 import argparse
+import logging
 from typing import List, Tuple
 import json
 import numpy as np
@@ -9,14 +10,12 @@ import shutil
 import cv2
 import csv
 from tqdm import tqdm
-from scipy.spatial import KDTree
-from scipy.optimize import linear_sum_assignment
 
-from scipy.interpolate import splprep, splev
+from shapely.ops import substring
 from shapely.geometry import LineString
-from collections import defaultdict
 import matplotlib.pyplot as plt
-from scipy.interpolate import splprep, splev, splint, interp1d
+from scipy.spatial import cKDTree
+import networkx as nx
 
 from trajdb import PoseDB
 from img3d import IMG3D
@@ -29,7 +28,7 @@ from lane_autolabel_vma.utils import transform_line_coord_2d
 
 from lane_auto_label.core.lane_fusion.utils import filter_range, distance, calculate_overlap, overlap_with_same_direction_distance
 from lane_auto_label.core.lane_fusion.fuser import LaneFusionBase
-from lane_auto_label.utils.utils import interpolate_line_shapely
+from lane_auto_label.utils.utils import chamfer_distance
 
 class LaneFusionVMA(LaneFusionBase):
     color_dict = {
@@ -42,27 +41,234 @@ class LaneFusionVMA(LaneFusionBase):
         super().__init__(*args, **kwargs)
         
         self.timeshift = kwargs.get("timeshift", 0)
+        self.interp_interval = kwargs.get("interp_interval")
         
         self.output_label_dir = kwargs.get("output_label_dir")
         self.output_label_vis_dir = kwargs.get("output_label_vis_dir")
+        
+    def remove_overlapped_lines(self,
+                                lines_tk: List[LaneLine], 
+                                dist_thresh, # [m]
+                                ):
+        """
+        Use [chamfer dist] to determine whether overlaps or not
+        and remove those lines (mainly for short line)
+        """
+        lines = [np.array(line.get_pts()).T for line in lines_tk]
+        line_num = len(lines)
+        
+        dist_mat = 1e6 * np.ones((line_num, line_num))
+        for i in range(line_num):
+            target = lines[i]
+            for j in range(line_num):
+                dist = chamfer_distance(target, lines[j], method="single")
+                dist_mat[i][j] = dist
+                
+        row_min = dist_mat.min(axis=1)
+        overlapped = np.where(row_min < dist_thresh)[0]
+        if len(overlapped) > 0:
+            logging.warning(f"Remove {len(overlapped)} overlapped line(s)! ")
+        
+        res = [lines_tk[i] for i in range(line_num) if i not in overlapped]
+        return res
     
-    # todo(rui)
-    # def _match_line_endpoint(endpoints, intersect_thresh, matching_method="end->start"):
+    def _match_line_endpoints(self, endpoints, intersect_thresh, matching_method="end->start"):
+        endpoint_type_1, endpoint_type_2 = matching_method.split("->")
+        endpoints_1 = [pt for pt in endpoints if pt[-1] == endpoint_type_1]
+        endpoints_2 = [pt for pt in endpoints if pt[-1] == endpoint_type_2]
         
-    # def refine_intersecting_lines(self,
-    #                                    lines_tk: List[LaneLine],
-    #                                    intersect_thresh: 0.3 # unit: m,
-    #                                    ):
-    #     lines = [np.array(line_tk.get_pts()).T for line_tk in lines_tk] # [N, 3]
-    #     line_types = [line_tk._line_type for line_tk in lines_tk]
+        endpoints_1_loc = [pt[0] for pt in endpoints_1]
+        endpoints_2_loc = [pt[0] for pt in endpoints_2]
+        tree = cKDTree(endpoints_2_loc)
+        dists, indices = tree.query(endpoints_1_loc, k=1)
         
-
-    #     pairs = self._match_line_endpoint(endpoints, intersect_thresh, matching_method="end->start")
-    #     grouped_pairs = self._group_connected_pairs(pairs=pairs)
-    #     lines, connections = self._refine_line_from_endpoint(lines, grouped_pairs, dis_thresh, cosine_thresh)
-    #     lines, connections = self._merge_line_with_same_type(lines, connections)
-    #     # same linetype connect
-    #     lines = self._assign_id(lines, connections)
+        ids = np.where(dists < intersect_thresh)[0]
+        pairs = [(endpoints_1[id], endpoints_2[indices[id]]) for id in ids \
+            if endpoints_1[id][1] != endpoints_2[indices[id]][1]]
+        
+        return pairs
+    
+    def _group_connected_pairs(self, pairs):
+        """ Group endpoints that share the same "start" or "end" id
+        
+        Args:
+            pairs (tuple): (pt, id, "start"/"end")
+        """
+        G = nx.Graph()
+        G.add_nodes_from(range(len(pairs)))  # 每个pair是一个节点
+        
+        start_map, end_map = {}, {}
+        for i, pair in enumerate(pairs):
+            start_id = pair[0][1]
+            end_id = pair[1][1]
+            
+            if start_id in start_map:
+                G.add_edge(i, start_map[start_id])
+            start_map[start_id] = i
+            
+            if end_id in end_map:
+                G.add_edge(i, end_map[end_id])
+            end_map[end_id] = i
+        
+        grouped_pairs = []
+        for comp in nx.connected_components(G):
+            seen = set()
+            unique_elements = []
+            for i in comp:
+                for elem in pairs[i]:
+                    key = elem[1] # line id
+                    if key not in seen:
+                        seen.add(key)
+                        unique_elements.append(elem)
+            grouped_pairs.append(unique_elements)
+        
+        return grouped_pairs
+    
+    def _refine_line(self, line, center, endpoint_type, cosine_thresh):
+        if endpoint_type == "end":
+            line = line[::-1] # temporally reverse
+            
+        cur_idx = 0
+        refined = False
+        while cur_idx < len(line) - 1:
+            # if np.linalg.norm(line[cur_idx] - center) > dist_thresh:
+            #     break 
+            v1 = line[cur_idx + 1] - line [cur_idx]
+            v2 = line[cur_idx] - center
+            cosine = np.dot(v1, v2) / (np.linalg.norm(v1) * np.linalg.norm(v2))
+            if cosine > cosine_thresh:
+                refined = True
+                break
+            cur_idx += 1
+            
+        if refined:
+            line = np.vstack([center, line[cur_idx:]])
+        else:
+            line = np.vstack([center, line])
+            logging.warning("Refining line failed!")
+        
+        if endpoint_type == "end":
+            line = line[::-1] # reverse again
+            
+        return line
+                
+    def _refine_lines_from_endpoint(self,
+                                   lines, 
+                                   grouped_pairs,
+                                   cosine_thresh=0.8660, # 30 deg
+                                   ):
+        for grouped_pair in grouped_pairs:
+            endpoints_loc = [pt[0] for pt in grouped_pair]
+            center = np.mean(endpoints_loc, axis=0)
+            
+            for endpoint in grouped_pair:
+                line_id = endpoint[1]
+                line = lines[line_id]
+                endpoint_type = endpoint[2]
+                
+                line = self._refine_line(line, center, endpoint_type, cosine_thresh)
+                lines[line_id] = line
+                
+        return lines
+    
+    def _refine_lines_from_overlap(self, lines, overlap_thresh, cosine_thresh):
+        
+        pairs = []
+        for i in range(len(lines)):
+            for j in range(i, len(lines)):
+                if i == j:
+                    continue
+                
+                li = lines[i]
+                lj = lines[j]
+                li_shapely = LineString(li[:, :2])
+                lj_shapely = LineString(lj[:, :2])
+                
+                buffer_r = 0.1 # [m], polygon as 0.2 * len_line
+                inter_geom = li_shapely.buffer(buffer_r).intersection(lj_shapely.buffer(buffer_r))
+                overlap_len = inter_geom.area / buffer_r / 2
+                
+                if overlap_len > overlap_thresh:
+                    ## determine the overlapping end
+                    # assume start: i -> end: j
+                    line_start_i = substring(
+                        li_shapely, 0, min(li_shapely.length, overlap_len))
+                    line_end_j = substring(
+                        lj_shapely, max(lj_shapely.length - overlap_len, 0), lj_shapely.length)
+                    dist = chamfer_distance(np.array(line_start_i.coords), np.array(line_end_j.coords))
+                    # import pdb; pdb.set_trace()
+                    if dist < self.interp_interval * 4:
+                        center = (li[0] + lj[-1]) / 2
+                        lines[i] = self._refine_line(li, center, "start", cosine_thresh)
+                        lines[j] = self._refine_line(lj, center, "end", cosine_thresh)
+                        
+                        pairs.append([
+                            (lines[i][0], i, "start"),
+                            (lines[j][-1], j, "end")
+                        ])
+                    else:
+                        # assume start: j -> end: i
+                        line_start_j = substring(
+                            lj_shapely, 0, min(lj_shapely.length, overlap_len))
+                        line_end_i = substring(
+                            li_shapely, max(li_shapely.length - overlap_len, 0), li_shapely.length)
+                        dist = chamfer_distance(np.array(line_start_j.coords), np.array(line_end_i.coords))
+                        # import pdb; pdb.set_trace()
+                        if dist < self.interp_interval * 4:
+                            center = (li[-1] + lj[0]) / 2
+                            lines[i] = self._refine_line(li, center, "end", cosine_thresh)
+                            lines[j] = self._refine_line(lj, center, "start", cosine_thresh)
+                            
+                            pairs.append([
+                                (lines[j][0], j, "start"),
+                                (lines[i][-1], i, "end")
+                            ])
+                        else:
+                            logging.warning("Refining ovelapping lines failed!")
+                            
+        return lines, pairs
+    
+    def refine_intersecting_lines(self,
+                                    lines_tk: List[LaneLine],
+                                    intersect_thresh=0.5, # [m],
+                                    refine_cosine_thresh=0.8660,
+                                    refine_overlap_thresh=2, # [m]
+                                    ):
+        """ Refine the endpoints from the intersecting lines
+        A few assumptions:
+        (a) lines are along the vehicle proceeding direction 
+        (b) no same-type lines intersect (all being fused or removing)
+        (c) tbc.
+        """
+        lines = [np.array(line_tk.get_pts()).T for line_tk in lines_tk] # [N, 3]
+        line_types = [line_tk._line_type for line_tk in lines_tk]
+        
+        endpoints = []
+        for i, line in enumerate(lines):
+            endpoints.append((line[0], i, 'start'))
+            endpoints.append((line[-1], i, 'end'))
+        
+        ''' [I] Refine endpoint for nearby intersecting endpoints '''
+        pairs_intersect = self._match_line_endpoints(endpoints, intersect_thresh, matching_method="end->start")
+        grouped_pairs = self._group_connected_pairs(pairs=pairs_intersect)
+        lines = self._refine_lines_from_endpoint(lines, grouped_pairs, refine_cosine_thresh)
+        
+        ''' [II] Refine endpoint for end-overlapping lines '''
+        lines, pairs_overlap = self._refine_lines_from_overlap(lines, refine_overlap_thresh, refine_cosine_thresh)
+        
+        ''' [III] Merge & Assign id '''
+        # todo(rui)
+        connections = pairs_intersect + pairs_overlap
+        # lines, connections = self._merge_line_with_same_type(lines, connections)
+        # lines = self._assign_id(lines, connections)
+        
+        res = []
+        for i in range(len(lines)):
+            line_tk = lines_tk[i]
+            line_tk.update_pts(lines[i])
+            res.append(line_tk)
+        
+        return res
     
     def _load_matched_tses(self, 
                            matched_csv_abs_path, 

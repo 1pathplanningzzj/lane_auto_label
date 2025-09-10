@@ -12,16 +12,21 @@ class NumpyEncoder(json.JSONEncoder):
             return obj.tolist()
         return super(NumpyEncoder, self).default(obj)
     
-def chamfer_distance(line1: np.ndarray, line2: np.ndarray):
+def chamfer_distance(line1: np.ndarray, line2: np.ndarray, method="mean"):
     """
     Compute Chamfer Distance between two polylines.
     line1: [N, 2] / [N, 3]
-    line2: [N, 2] / [N, 3]
+    line2: [M, 2] / [M, 3]
     """
     dists = cdist(line1, line2)  # [N, M]
     cd1 = np.mean(np.min(dists, axis=1))
     cd2 = np.mean(np.min(dists, axis=0))
-    return (cd1 + cd2) / 2
+    if method == "mean":
+        return (cd1 + cd2) / 2
+    elif method == "single":
+        return cd1
+    else:
+        raise ValueError
 
 def percent_chamfer_distance(line1: np.ndarray, line2: np.ndarray, percent=1.0):
     """
@@ -64,4 +69,3 @@ def interpolate_line_shapely(points, spacing):
     ).reshape(-1, pt_num)
     
     return sampled_points
-

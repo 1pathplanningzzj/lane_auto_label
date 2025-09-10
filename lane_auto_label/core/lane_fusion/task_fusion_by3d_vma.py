@@ -8,11 +8,7 @@ from taskflow.types import failure
 import logging
 
 from trajdb import PoseDB
-from ppdb import PPDB
-from img3d import IMG3D
 from trunk_lane_devkit import LaneLine, LinePt
-from trunk_lane_devkit.utils import pack_img3d_params, \
-    transform_laneline_points_to_local, transform_laneline_points_to_global
 from trunk_lane_devkit.visualizer import LaneVisualizer
 from trunk_lane_devkit.data_type import LaneLine, LaneLineType
 
@@ -159,13 +155,13 @@ class LaneFusionTask3D_VMA(BaseLaneFusionTask):
                 lanes = frame_info_per_linetype["lanes"]
                 
                 lanes = self.preprocess_lanes(lanes)
+                # !: [fuse] add points to the end of line without reordering
                 self.fuser.add_frame(lanes, pose.data)
             
             # save gloabal lines  
             lines_per_linetype, _ = self.fuser.get_static_map() # List[np.ndarray], shape [N, ..., 3]
             for line in lines_per_linetype:
                 # interpolate
-                # line = self.fuser._interp_line(line)
                 line = interpolate_line_shapely(
                     line, spacing=kwargs.get("interp_interval"))
                 # convert to LaneLine
@@ -176,13 +172,19 @@ class LaneFusionTask3D_VMA(BaseLaneFusionTask):
         # import pdb; pdb.set_trace()
         
         # ============== 2. Optimize ===============
-        # !: Have been optimized before in inference. Skip temporally.
         if optimize:
-            pass
+            overlap_dist_thresh = kwargs.get("overlap_dist_thresh")
+            lines_all = self.fuser.remove_overlapped_lines(lines_all, overlap_dist_thresh)
         
         # ====== 3. Refine intersecting lines ======
-        # todo(rui): implement
+        # todo(rui): implement merge
+        intersect_thresh = kwargs.get("intersect_thresh")
+        refine_cosine_thresh = kwargs.get("refine_cosine_thresh")
+        refine_overlap_thresh = kwargs.get("refine_overlap_thresh")
         
+        lines_all = self.fuser.refine_intersecting_lines(
+            lines_all, intersect_thresh, refine_cosine_thresh, refine_overlap_thresh
+        )
         
         # ============== 4. Visualize ===============
         if vis:

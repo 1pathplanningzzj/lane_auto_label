@@ -4,7 +4,7 @@ description: "车道线自动标注管道配置"
 # 管道配置
 pipeline:
   name: "lane_autolabeler_pipeline_vma"
-  version: "1.0"
+  version: "1.1"
   
 # 任务配置
 tasks:
@@ -82,12 +82,20 @@ tasks:
       cost_weight: 0.5  # 综合成本权重
       frame_step: 1
       output_dir: "lane_autolabel"
-      # interp interval after fusing
+      # ! interp interval after fusing
       interp_interval: 0.5 # [m]
       # 调试参数
       debug_mode: true  # 是否启用调试输出
       print_cost_matrix: true  # 是否打印成本矩阵
       print_matching_details: true  # 是否打印匹配详情
+
+      # ------------ optimize param -------------------
+      overlap_dist_thresh: 1 # [m]
+
+      # ------- refine intersection param -------------
+      intersect_thresh: 2
+      refine_cosine_thresh: 0.8660 # 30 deg
+      refine_overlap_thresh: 2
 
       # ------ generate label to single img ------------
       # !: if null, do not use lidar match; if existing, img fps: 20 -> 10
