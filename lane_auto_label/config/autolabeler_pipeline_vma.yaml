@@ -54,7 +54,8 @@ tasks:
       vis_dir: "lane_autolabel/vma_fusion_res"
 
       # save pseudo annots on single frame
-      output_label_dir:  "lane_autolabel/vma_label_dir" 
+      # output_label_dir:  "lane_autolabel/vma_label_dir"
+      output_label_dir:  null  # not to generate label
       output_label_vis_dir:  "lane_autolabel/vma_label_vis_dir"
 
       # ------------ pipeline -------------------
@@ -100,7 +101,7 @@ tasks:
       # ------ generate label to single img ------------
       # !: if null, do not use lidar match; if existing, img fps: 20 -> 10
       matched_csv_path: "matched.csv" 
-      generate_frame_step: 2
+      generate_frame_step: 10
       generate_roi_range: [0, 150, -20, 20, -10, 10]
       
 # 数据配置

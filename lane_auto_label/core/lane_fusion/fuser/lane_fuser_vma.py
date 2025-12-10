@@ -19,16 +19,17 @@ import networkx as nx
 
 from trajdb import PoseDB
 from img3d import IMG3D
-from trunk_lane_devkit import LaneLine, LinePt, LaneLineType
+from trunk_lane_devkit.data_type import *
+from trunk_lane_devkit.visualizer import LaneVisualizer
 from trunk_lane_devkit.utils import pack_img3d_params, \
     transform_laneline_points_to_local, transform_laneline_points_to_global
-from trunk_lane_devkit.visualizer import LaneVisualizer
 from lane_autolabel_vma.generator import VMADataGenerator
 from lane_autolabel_vma.utils import transform_line_coord_2d
 
 from lane_auto_label.core.lane_fusion.utils import filter_range, distance, calculate_overlap, overlap_with_same_direction_distance
 from lane_auto_label.core.lane_fusion.fuser import LaneFusionBase
 from lane_auto_label.utils.utils import chamfer_distance
+from lane_auto_label.utils.tk_line_utils import assemble_frameinfo_from_insts
 
 class LaneFusionVMA(LaneFusionBase):
     color_dict = {
@@ -43,11 +44,11 @@ class LaneFusionVMA(LaneFusionBase):
         self.timeshift = kwargs.get("timeshift", 0)
         self.interp_interval = kwargs.get("interp_interval")
         
-        self.output_label_dir = kwargs.get("output_label_dir")
-        self.output_label_vis_dir = kwargs.get("output_label_vis_dir")
+        self.output_label_dir = kwargs.get("output_label_dir", None)
+        self.output_label_vis_dir = kwargs.get("output_label_vis_dir", None)
         
     def remove_overlapped_lines(self,
-                                lines_tk: List[LaneLine], 
+                                lines_tk: List[TrafficLine], 
                                 dist_thresh, # [m]
                                 ):
         """
@@ -229,7 +230,7 @@ class LaneFusionVMA(LaneFusionBase):
         return lines, pairs
     
     def refine_intersecting_lines(self,
-                                    lines_tk: List[LaneLine],
+                                    lines_tk: List[TrafficLine],
                                     intersect_thresh=0.5, # [m],
                                     refine_cosine_thresh=0.8660,
                                     refine_overlap_thresh=2, # [m]
@@ -293,27 +294,28 @@ class LaneFusionVMA(LaneFusionBase):
             return sorted(matched_tses, key=lambda x: int(x))
     
     def vis_static_map_plain(self, 
-                              lines_tk: List[LaneLine],
+                              lines_tk: List[TrafficLine],
                               vis_output_dir):
         """vis overall static map and save the global pseudo gt
         """
         
         lines = [np.array(line.get_pts()).T for line in lines_tk] # [..., N, 3]
-        line_types = [line._line_type.value for line in lines_tk] # [0, 1, 2]
+        show_color_dict = LaneVisualizer._show_color_dict
+        colors4cv2 = [show_color_dict[line._line_type] for line in lines_tk]
+        colors4plt = [(x[2]/255, x[1]/255, x[0]/255) for x in colors4cv2]
         
-        color_dict = {0: "y", 1: "r", 2: "b"}
         plt.figure(figsize=(16, 12), dpi=300)
-        for line, line_type in zip(lines, line_types):
-            plt.plot(line[:, 0], line[:, 1], c=color_dict[line_type], alpha=0.5, lw=1)
+        for line, color in zip(lines, colors4plt):
+            plt.plot(line[:, 0], line[:, 1], c=color, alpha=0.5, lw=1)
         plt.xlabel("x")
         plt.ylabel("y")
         plt.savefig(vis_output_dir+"/autolabel_res_plain.jpg")
         plt.close()
         
         static_map_annot_path = vis_output_dir + "/autolabel_res_annot.json"
-        res = [line.to_dict() for line in lines_tk]
+        frameinfo = assemble_frameinfo_from_insts(lines_tk)
         with open(static_map_annot_path, "w") as f:
-            json.dump(res, f, indent=4)
+            json.dump(frameinfo.to_dict(), f, indent=4)
     
     def vis_static_map_on_pcd(self, 
                               lines_tk: List[LaneLine],
@@ -343,7 +345,7 @@ class LaneFusionVMA(LaneFusionBase):
         cv2.imwrite(vis_output_dir+"/autolabel_res_on_pcd.jpg", pcd_map)
     
     def vis_static_map_on_img(self, 
-                              tk_lanes: List[LaneLine], 
+                              tk_lanes: List[TrafficLine], 
                               scene_dir,
                               matched_csv_path=None,
                               frame_step=1,
@@ -378,14 +380,16 @@ class LaneFusionVMA(LaneFusionBase):
         calib_file = os.path.join(scene_dir, "calibs/camera11_0_compressed.json")
         calib_img3d = IMG3D(json.load(open(calib_file, "r")))
 
-        pgt_dir = os.path.join(scene_dir, self.output_label_dir)
-        if os.path.exists(pgt_dir):
-            shutil.rmtree(pgt_dir)
-        os.makedirs(pgt_dir)
+        if self.output_label_dir is not None:
+            pgt_dir = os.path.join(scene_dir, self.output_label_dir)
+            if os.path.exists(pgt_dir):
+                shutil.rmtree(pgt_dir)
+            os.makedirs(pgt_dir)
+        else:
+            pgt_dir = None
 
         visualizer = LaneVisualizer()
-
-        # import pdb; pdb.set_trace()
+        
         video_writer = cv2.VideoWriter(os.path.join(scene_dir, f"{self.output_label_dir}.mp4"), cv2.VideoWriter_fourcc(*"mp4v"), 10, (1280, 720))
         out_vis_dir = os.path.join(scene_dir, self.output_label_vis_dir)
         if os.path.exists(out_vis_dir):
@@ -420,7 +424,8 @@ class LaneFusionVMA(LaneFusionBase):
             cv2.imwrite(os.path.join(out_vis_dir, os.path.basename(img_file)), lane_res)
 
             # tmp save json 
-            pgt_type_path = os.path.join(pgt_dir, os.path.basename(img_file).replace(".jpg", ".json"))
-            res = [line.to_dict() for line in tmp_tk_lanes_res]
-            with open(pgt_type_path, "w") as f:
-                json.dump(res, f, indent=4)
+            if pgt_dir is not None:
+                pgt_type_path = os.path.join(pgt_dir, os.path.basename(img_file).replace(".jpg", ".json"))
+                frameinfo = assemble_frameinfo_from_insts(tmp_tk_lanes_res)
+                with open(pgt_type_path, "w") as f:
+                    json.dump(frameinfo.to_dict(), f, indent=4)

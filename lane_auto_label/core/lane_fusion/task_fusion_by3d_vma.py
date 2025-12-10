@@ -6,16 +6,18 @@ import numpy as np
 from taskflow import task
 from taskflow.types import failure
 import logging
-
+logging.basicConfig(level=logging.INFO)
 from trajdb import PoseDB
-from trunk_lane_devkit import LaneLine, LinePt
 from trunk_lane_devkit.visualizer import LaneVisualizer
-from trunk_lane_devkit.data_type import LaneLine, LaneLineType
+from trunk_lane_devkit.data_type import *
 
 from lane_auto_label.core.lane_fusion.utils import filter_range, trans3d_to_3d
 from lane_auto_label.core.lane_fusion.fuser import LaneFusionVMA
 from lane_auto_label.core.lane_fusion.base_fusion_task import BaseLaneFusionTask
 from lane_auto_label.utils.utils import interpolate_line_shapely
+from lane_auto_label.utils.tk_line_utils import (
+    LineCat2ClassName, LineClassName2Cat,
+    assemble_frameinfo_from_insts, collet_insts_from_frameinfo)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -104,13 +106,17 @@ class LaneFusionTask3D_VMA(BaseLaneFusionTask):
         
         pcd_path = os.path.join(scene_dir, "annotation_raw_data/merged.pcd")
         
+        # ============= 0. Select Category ============
+        # determine Line Categories that need to be processed
+        LineCats = [LaneLine, Curb] # todo(rui): add to task config
+        line_type_enum_items_all = []
+        for LineCat in LineCats:
+            line_type_enum_items_all += [x for x in LineCat.get_attr_enum("line_type")]
+        
         # ============== 1. Fuse ===============
-        ## collect lane info for each linetype
-        frames_info_all_linetypes = {
-            LaneLineType.UNKNOWN: {},
-            LaneLineType.SINGLE_SOLID: {},
-            LaneLineType.SINGLE_DASHED: {},
-        } # {linetype: {ts: {pose, lanes}}}
+        ## group inst info by linetype over total frames,  
+        ##  which will be fuse seperately in fusion
+        frames_info_all_linetypes = {x: {} for x in line_type_enum_items_all}
         
         for infer_res_file in infer_res_files:
             # obtain pose info
@@ -123,58 +129,67 @@ class LaneFusionTask3D_VMA(BaseLaneFusionTask):
             # if not pose.status: # ?
             #     continue
             
-            # obtain lane info for each linetype
             with open(infer_res_file, "r") as f:
                 frame_json_info = json.load(f)
-                
-            frame_info_all_linetypes = {
-                LaneLineType.UNKNOWN: [],
-                LaneLineType.SINGLE_SOLID: [],
-                LaneLineType.SINGLE_DASHED: [],
-            } # {linetype: lanes}
+            frame_info = FrameInfo.from_dict(frame_json_info)
             
-            for lane_info in frame_json_info:
-                lane = LaneLine.from_dict(lane_info)
-                if lane._line_type in frames_info_all_linetypes.keys():
-                    frame_info_all_linetypes[lane._line_type].append(lane)
-            for linetype in frames_info_all_linetypes.keys():
-                frames_info_all_linetypes[linetype].update({
-                    ts: {"pose": pose, "lanes": frame_info_all_linetypes[linetype]}
+            # obtain inst info for each linetype
+            frame_info_all_linetypes = {x: [] for x in line_type_enum_items_all}
+            for LineCat in LineCats:
+                insts = frame_info.get(LineClassName2Cat[LineCat])
+                for inst in insts:
+                    frame_info_all_linetypes[inst._line_type].append(inst)
+            # update total frames info
+            for line_type in line_type_enum_items_all:
+                insts = frame_info_all_linetypes[line_type]
+                if len(insts) == 0:
+                    continue
+                frames_info_all_linetypes[line_type].update({
+                    ts: {"pose": pose, "insts": insts}
                 })
         
         ## fuse processing
-        lines_all = []      
-        for linetype, frames_info_per_linetype in frames_info_all_linetypes.items():
-            self.fuser.reset()
-            frames_info_per_linetype = dict(sorted(frames_info_per_linetype.items(), 
-                                              key=lambda x: x[0])) # sort by ts
-            for ts, frame_info_per_linetype in tqdm(frames_info_per_linetype.items(),
-                                           desc=f"Excuting lane fusion on {str(linetype)}"):
+        insts_all = []
+        for LineCat in LineCats:
+            linetypes = [x for x in LineCat.get_attr_enum("line_type")]
+            for linetype in linetypes:
+                logging.info(f"Start fusing instances of {linetype}.")
+                frames_info_per_linetype = frames_info_all_linetypes[linetype]
                 
-                pose = frame_info_per_linetype["pose"]
-                lanes = frame_info_per_linetype["lanes"]
+                if len(frames_info_per_linetype) == 0:
+                    logging.warning(f"Empty instances of {linetype}. Skip!")
+                    continue
                 
-                lanes = self.preprocess_lanes(lanes)
-                # !: [fuse] add points to the end of line without reordering
-                self.fuser.add_frame(lanes, pose.data)
-            
-            # save gloabal lines  
-            lines_per_linetype, _ = self.fuser.get_static_map() # List[np.ndarray], shape [N, ..., 3]
-            for line in lines_per_linetype:
-                # interpolate
-                line = interpolate_line_shapely(
-                    line, spacing=kwargs.get("interp_interval"))
-                # convert to LaneLine
-                pts = [LinePt(*pt) for pt in line]
-                line_tk = LaneLine(pts=pts, line_type=linetype)
-                lines_all.append(line_tk)
+                self.fuser.reset()
+                frames_info_per_linetype = dict(sorted(frames_info_per_linetype.items(), 
+                                                key=lambda x: x[0])) # sort by ts
+                for ts, frame_info_per_linetype in tqdm(frames_info_per_linetype.items(),
+                                            desc=f"Excuting line fusion on {str(linetype)}"):
+                    
+                    pose = frame_info_per_linetype["pose"]
+                    lanes = frame_info_per_linetype["insts"]
+                    
+                    lanes = self.preprocess_lanes(lanes)
+                    # !: [fuse] add points to the end of line without reordering
+                    self.fuser.add_frame(lanes, pose.data)
+                
+                # save gloabal lines  
+                lines_per_linetype, _ = self.fuser.get_static_map() # List[np.ndarray], shape [N, ..., 3]
+                for line in lines_per_linetype:
+                    # interpolate
+                    line = interpolate_line_shapely(
+                        line, spacing=kwargs.get("interp_interval"))
+                    # convert to LaneLine
+                    pts = [Pt(*pt) for pt in line]
+                    line_tk = LineCat(pts=pts, line_type=linetype)
+                    insts_all.append(line_tk)
                 
         # import pdb; pdb.set_trace()
         
         # ============== 2. Optimize ===============
         if optimize:
             overlap_dist_thresh = kwargs.get("overlap_dist_thresh")
-            lines_all = self.fuser.remove_overlapped_lines(lines_all, overlap_dist_thresh)
+            insts_all = self.fuser.remove_overlapped_lines(insts_all, overlap_dist_thresh)
         
         # ====== 3. Refine intersecting lines ======
         # todo(rui): implement merge
@@ -182,21 +197,21 @@ class LaneFusionTask3D_VMA(BaseLaneFusionTask):
         refine_cosine_thresh = kwargs.get("refine_cosine_thresh")
         refine_overlap_thresh = kwargs.get("refine_overlap_thresh")
         
-        lines_all = self.fuser.refine_intersecting_lines(
-            lines_all, intersect_thresh, refine_cosine_thresh, refine_overlap_thresh
+        insts_all = self.fuser.refine_intersecting_lines(
+            insts_all, intersect_thresh, refine_cosine_thresh, refine_overlap_thresh
         )
         
         # ============== 4. Visualize ===============
         if vis:
             # self.fuser.vis_static_map_on_pcd(lines_all, pcd_path, vis_dir) # !: pcd map's too large to open
             # import pdb; pdb.set_trace()
-            self.fuser.vis_static_map_plain(lines_all, vis_dir)
+            self.fuser.vis_static_map_plain(insts_all, vis_dir)
         
         # ======== 5. Generate pseudo labels ========
         generate_frame_step = kwargs.get("generate_frame_step", 1)
         generate_roi_range = kwargs.get("generate_roi_range", [0, 150, -20, 20, -10, 10])
         matched_csv_path = kwargs.get("matched_csv_path", None)
-        self.fuser.vis_static_map_on_img(lines_all, 
+        self.fuser.vis_static_map_on_img(insts_all, 
                                          scene_dir, 
                                          matched_csv_path, 
                                          generate_frame_step, 

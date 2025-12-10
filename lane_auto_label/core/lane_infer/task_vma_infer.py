@@ -25,13 +25,11 @@ from img3d import IMG3D
 from trunk_lane_devkit.visualizer import LaneVisualizer
 
 from lane_auto_label.utils.utils import percent_chamfer_distance, interpolate_line_shapely
+from lane_auto_label.utils.tk_line_utils import assemble_frameinfo_from_insts, collet_insts_from_frameinfo
 
-
-def save_lanes(lanes: List[TrafficLine], out_path: str):
+def save_lanes(frameinfo: FrameInfo, out_path: str):
     """保存车道线结果到JSON文件"""
-    res = []
-    for lane in lanes:
-        res.append(lane.to_dict())
+    res = frameinfo.to_dict()
     if out_path.endswith(".json"):
         with open(out_path, "w") as f:
             json.dump(res, f, indent=4, cls=NumpyEncoder)
@@ -40,7 +38,7 @@ class VMAClient:
     """
     Client for VMA inference flask service
     """
-    def __init__(self, server_url="http://192.168.3.246:8889"):
+    def __init__(self, server_url="http://192.168.3.246:8896"):
         self.server_url = server_url
         
     # 读取图像并转换为二进制流
@@ -344,8 +342,10 @@ class VMADetectionTask(task.Task):
                 continue 
             
             preds = result["pred_instances"]["data"] # [N, 50, 2] refered ego frame
-            preds_class = result["pred_instances"]["attr"]["class"] # [N]: ['lane_line', 'curb', 'stop_line']
-            preds_type = result["pred_instances"]["attr"]["type"] # [N]: [1, 2, 3] (solid, dashed, unknown)
+            preds_class = result["pred_instances"]["attr"]["class"] # [N]: ['lane_line', 'curb', 'stop_line'] :[0, 1, 2]
+            # [N]: lane_line: [1, 2, 3] (solid, dashed, unknown); 
+            #      curb: [1, 3] (road_boundary, other)
+            preds_type = result["pred_instances"]["attr"]["type"]
             
             # # ! [temp]: filter out lane_line beyond nearest boundary
             # kept_ids = self.filter_lanes_beyond_curb(preds, preds_class, data_info)
@@ -356,16 +356,23 @@ class VMADetectionTask(task.Task):
             collects = []
             for i, (pred, pred_class, pred_type) in \
                 enumerate(zip(preds, preds_class, preds_type)):
-                if pred_class != 0: # !: currently only use lane_line info
+                # if pred_class != 0: # !: currently only use lane_line info
+                #     continue
+                if pred_class == 0:
+                    LineCat = LaneLine
+                elif pred_class == 1:
+                    LineCat = Curb
+                else:
                     continue
-                if pred_type == 3: # unknown
-                    pred_type = 0
+                
+                if pred_type == 3: # unknown/other
+                    pred_type = 1 # default: solid/road_edge
                 
                 pred_ego = self.transform_line_2d_patch2ego(pred, data_info)
                 pred_interp = self.postprocess(pred_ego)
                 
-                pts = [LinePt(*pt) for pt in pred_interp] # z is 0 by default
-                line_tk = LaneLine(pts=pts, line_type=pred_type)
+                pts = [Pt(*pt) for pt in pred_interp] # z is 0 by default
+                line_tk = LineCat(pts=pts, line_type=pred_type)
                 
                 collects.append(line_tk)
                 
@@ -377,14 +384,16 @@ class VMADetectionTask(task.Task):
                 pt_percent=0.9
             )
             collects = [collects[id] for id in kept_ids]
+            
+            # save infer result
+            frameinfo = assemble_frameinfo_from_insts(collects)
+            json_save_path = os.path.join(result_json_path, 
+                                            img_name.replace(".jpg", ".json"))
+            save_lanes(frameinfo, json_save_path)
                 
             # save vis result
             self.save_vis_res(result["vis_result"], 
                                 os.path.join(result_vis_path, img_name)) 
-            # ? img name 
-            json_save_path = os.path.join(result_json_path, 
-                                            img_name.replace(".jpg", ".json"))
-            save_lanes(collects, json_save_path)
             
             if proj2img:
                 self.save_vis_proj2img_res(
