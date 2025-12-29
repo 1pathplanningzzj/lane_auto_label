@@ -14,6 +14,7 @@ tasks:
     enabled: true
     type: "vma_lane_infer"
     params:
+      server_url: "http://192.168.3.246:8897"
       config_path: null # todo(rui): add vma data generator config
       img_topic: "camera11_0_compressed"
       output_dir: "lane_autolabel/vma_infer"

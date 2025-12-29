@@ -26,6 +26,7 @@ from trunk_lane_devkit.visualizer import LaneVisualizer
 
 from lane_auto_label.utils.utils import percent_chamfer_distance, interpolate_line_shapely
 from lane_auto_label.utils.tk_line_utils import assemble_frameinfo_from_insts, collet_insts_from_frameinfo
+from lane_auto_label.utils.img3d_utils import transform_pts_global2ego
 
 def save_lanes(frameinfo: FrameInfo, out_path: str):
     """保存车道线结果到JSON文件"""
@@ -38,7 +39,7 @@ class VMAClient:
     """
     Client for VMA inference flask service
     """
-    def __init__(self, server_url="http://192.168.3.246:8896"):
+    def __init__(self, server_url):
         self.server_url = server_url
         
     # 读取图像并转换为二进制流
@@ -72,8 +73,11 @@ class VMAClient:
         """
         Check if the server is reachable.
         """
-        response = requests.get(self.server_url + "/infer", timeout=3)
-        return response
+        try:
+            response = requests.get(f"{self.server_url}/infer", timeout=3)
+            return response
+        except requests.exceptions.RequestException:
+            return None
 
     def infer(self, data_info):
         """调用VMA推理服务，返回结果"""
@@ -102,10 +106,11 @@ class VMADetectionTask(task.Task):
     基于VMA进行3D车道线推理
     """
     
-    def __init__(self, config_path: str, img_topic: str = "camera11_0_compressed", **kwargs):
+    def __init__(self, server_url: str, config_path: str, img_topic: str = "camera11_0_compressed", **kwargs):
         super(VMADetectionTask, self).__init__()
         
         # todo(rui): add vma detector config
+        self.server_url = server_url
         self.config_path = config_path
         self.img_topic = img_topic 
         self.postprocess_interp_interval = kwargs.get("postprocess_interp_interval", 0.2)
@@ -138,15 +143,16 @@ class VMADetectionTask(task.Task):
         return ['bev_lane_inference_result']
     
     def _initialize_detector(self):
-        self.detector = VMAClient()
+        self.detector = VMAClient(self.server_url)
         
         try:
             response = self.detector.ping()
-            # if response.status_code != 200:
-            #     raise ConnectionError(f"Server responded with status code {response.status_code}")
-            print("Server is reachable!")
-        except requests.exceptions.RequestException as e:
-            raise ConnectionError(f"Failed to connect to server: {e}") from e
+            if response is not None and response.status_code == 200:
+                print(f"Server of {self.server_url} is reachable!")
+            else:
+                print(f"Server of {self.server_url} ping")
+        except Exception as e:
+            print(f"Server of {self.server_url} ping fails!")
     
     def preprocess(self, dataset_dir):
         
@@ -281,6 +287,12 @@ class VMADetectionTask(task.Task):
         pts_trans[-1] = 0 # !: assign z = 0
         pts_trans = pts_trans.T
         
+        # predict z by z plane fitting in global coord
+        x, y = pts_trans[:, 0], pts_trans[:, 1]
+        a, b, c = data_info["z_plane_params"]
+        z = a * x  + b * y + c
+        pts_trans = np.vstack([x, y, z]).T
+        
         return pts_trans
     
     def save_vis_res(self, img_base64, save_path):
@@ -295,7 +307,10 @@ class VMADetectionTask(task.Task):
         img = calib_img3d.img_remap(img)
 
         visualizer = LaneVisualizer()
-        lane_res = visualizer.visualize_tk_lanes_multiimg([img], lines_tk, [calib_img3d])
+        lane_res = visualizer.visualize_tk_lanes_multiimg(
+            [img], lines_tk, [calib_img3d],
+            x_range=[-10, 100], y_range=[-20, 20], z_range=[-3, 3]
+            )
         cv2.imwrite(os.path.join(output_dir, os.path.basename(img_path)), lane_res)
     
     def execute(self, dataset_dir: str, **kwargs):
@@ -371,7 +386,7 @@ class VMADetectionTask(task.Task):
                 pred_ego = self.transform_line_2d_patch2ego(pred, data_info)
                 pred_interp = self.postprocess(pred_ego)
                 
-                pts = [Pt(*pt) for pt in pred_interp] # z is 0 by default
+                pts = [Pt(*pt) for pt in pred_interp]
                 line_tk = LineCat(pts=pts, line_type=pred_type)
                 
                 collects.append(line_tk)
@@ -458,7 +473,8 @@ class VMADetectionTask(task.Task):
 if __name__ == "__main__":
     
     pipeline_config_path = "lane_auto_label/config/autolabeler_pipeline_vma.yaml"
-    dataset_dir = "/home/zhurui/nas317_103/data_extraction/0656/0701/data/ramps/manual/TAD_front_lidar_2025-07-01-16-09-00_80_all.bag"
+    # dataset_dir = "/home/zhurui/nas317_103/data_extraction/0656/0701/data/ramps/manual/TAD_front_lidar_2025-07-01-16-09-00_80_all.bag"
+    dataset_dir = "/home/zhurui/nas316/temp/TAD_front_lidar_2025-07-28-10-23-37_49_all_0.bag"
     
     with open(pipeline_config_path, 'r') as f:
         pipeline_configs = yaml.safe_load(f)

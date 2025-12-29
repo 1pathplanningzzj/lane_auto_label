@@ -121,7 +121,8 @@ class AutoLabeler:
                 task = VMADetectionTask(
                     config_path=task_params.get('config_path'),
                     img_topic=task_params.get('img_topic', 'camera11_0_compressed'),
-                    name=f"vma_lane_inference_{task_name}"
+                    name=f"vma_lane_inference_{task_name}",
+                    server_url=task_params.get('server_url'),
                 )
                 self.tasks.append((task_name, task, task_params))
                 
