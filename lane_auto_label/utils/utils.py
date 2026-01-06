@@ -69,3 +69,79 @@ def interpolate_line_shapely(points, spacing):
     ).reshape(-1, pt_num)
     
     return sampled_points
+
+def point_line_distance_nd(p, a, b):
+    """
+    p, a, b: shape (D,)
+    """
+    ab = b - a
+    ap = p - a
+
+    denom = np.dot(ab, ab)
+    if denom < 1e-12:
+        # a == b
+        return np.linalg.norm(ap)
+
+    t = np.dot(ap, ab) / denom
+    projection = a + t * ab
+    return np.linalg.norm(p - projection)
+
+def point_line_distance_nd_weighted(p, a, b, weights=None):
+    """
+    Weighted n-dimensional point-to-line distance.
+    """
+    if weights is None:
+        weights = p.shape[0] * [1]
+    
+    assert len(weights) == len(p)
+    weights = np.array(weights)
+    
+    p_w = p * weights
+    a_w = a * weights
+    b_w = b * weights
+
+    return point_line_distance_nd(p_w, a_w, b_w)
+
+def douglas_peucker_nd_weighted(points, epsilon, weights=None):
+    """
+    Weighted Douglas–Peucker algorithm for n-dimensional points.
+    
+    points : ndarray of shape (N, D)
+        Input polyline.
+    epsilon : float
+        Distance threshold.
+    weights : ndarray of shape (D,)
+        Dimension-wise weights.
+    """
+    if len(points) < 3:
+        return points
+
+    start = points[0]
+    end = points[-1]
+
+    max_dist = 0.0
+    index = 0
+
+    # Find the point with the maximum distance to the baseline
+    for i in range(1, len(points) - 1):
+        dist = point_line_distance_nd_weighted(
+            points[i], start, end, weights
+        )
+        if dist > max_dist:
+            max_dist = dist
+            index = i
+            
+    # If the maximum distance exceeds the threshold, recursively simplify
+    if max_dist > epsilon:
+        left_part = douglas_peucker_nd_weighted(
+            points[:index + 1], epsilon, weights
+        )
+        right_part = douglas_peucker_nd_weighted(
+            points[index:], epsilon, weights
+        )
+        # Merge results, avoiding duplicate middle point
+        return np.vstack((left_part[:-1], right_part))
+    else:
+        # Replace all intermediate points by a single line segment
+        return np.vstack((start, end))
+

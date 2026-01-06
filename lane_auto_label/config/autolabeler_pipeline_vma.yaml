@@ -99,6 +99,10 @@ tasks:
       refine_cosine_thresh: 0.8660 # 30 deg
       refine_overlap_thresh: 2
 
+      # -------- Sparsification param ----------------
+      sparsificate_thresh: 0.02
+      sparsificate_weights: [1, 1, 0]
+
       # ------ generate label to single img ------------
       # !: if null, do not use lidar match; if existing, img fps: 20 -> 10
       matched_csv_path: "matched.csv" 

@@ -200,14 +200,20 @@ class LaneFusionTask3D_VMA(BaseLaneFusionTask):
         insts_all = self.fuser.refine_intersecting_lines(
             insts_all, intersect_thresh, refine_cosine_thresh, refine_overlap_thresh
         )
+        # ============== 4. Sparsification ==========
+        sparsificate_thresh = kwargs.get("sparsificate_thresh")
+        sparsificate_weights = kwargs.get("sparsificate_weights")
+        insts_all = self.fuser.sparsificate_lines(
+            insts_all, sparsificate_thresh, sparsificate_weights
+        )
         
-        # ============== 4. Visualize ===============
+        # ============== 5. Visualize ===============
         if vis:
             # self.fuser.vis_static_map_on_pcd(lines_all, pcd_path, vis_dir) # !: pcd map's too large to open
             # import pdb; pdb.set_trace()
             self.fuser.vis_static_map_plain(insts_all, vis_dir)
         
-        # ======== 5. Generate pseudo labels ========
+        # ======== 6. Generate pseudo labels ========
         generate_frame_step = kwargs.get("generate_frame_step", 1)
         generate_roi_range = kwargs.get("generate_roi_range", [0, 150, -20, 20, -10, 10])
         matched_csv_path = kwargs.get("matched_csv_path", None)
@@ -221,8 +227,8 @@ class LaneFusionTask3D_VMA(BaseLaneFusionTask):
 
 
 if __name__ == "__main__":
-    scene_dir="/home/zhurui/nas317_103/data_extraction/0656/0701/data/ramps/manual/TAD_front_lidar_2025-07-01-16-09-00_80_all.bag"
-    out_dir="/home/zhurui/nas317_103/data_extraction/0656/0701/data/ramps/manual/TAD_front_lidar_2025-07-01-16-09-00_80_all.bag/lane_autolabel"
+    # scene_dir="/home/zhurui/nas317_103/data_extraction/0656/0701/data/ramps/manual/TAD_front_lidar_2025-07-01-16-09-00_80_all.bag"
+    scene_dir="/home/zhurui/nas317_69/data_extraction/lane/12w2/data/TAD_front_lidar_2025-12-10-10-37-36_4_20to40.bag"
     
     pipeline_config_path = "lane_auto_label/config/autolabeler_pipeline_vma.yaml"
     with open(pipeline_config_path, 'r') as f:

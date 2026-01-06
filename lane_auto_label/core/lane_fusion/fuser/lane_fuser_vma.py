@@ -28,7 +28,7 @@ from lane_autolabel_vma.utils import transform_line_coord_2d
 
 from lane_auto_label.core.lane_fusion.utils import filter_range, distance, calculate_overlap, overlap_with_same_direction_distance
 from lane_auto_label.core.lane_fusion.fuser import LaneFusionBase
-from lane_auto_label.utils.utils import chamfer_distance
+from lane_auto_label.utils.utils import chamfer_distance, douglas_peucker_nd_weighted
 from lane_auto_label.utils.tk_line_utils import assemble_frameinfo_from_insts
 
 class LaneFusionVMA(LaneFusionBase):
@@ -271,6 +271,35 @@ class LaneFusionVMA(LaneFusionBase):
             res.append(line_tk)
         
         return res
+    
+    def sparsificate_lines(
+        self,
+        lines_tk: List[TrafficLine],
+        dist_thresh: float,
+        weights: List,
+        ):
+        
+        # from matplotlib import pyplot as plt
+        # plt.figure(figsize=(20, 16), dpi=300)
+        # cmap = plt.get_cmap("tab20")
+        # colors = [cmap(i) for i in np.linspace(0, 1, len(lines_tk))]
+        
+        insts = []
+        for i, line_tk in enumerate(lines_tk):
+            line = np.array(line_tk.get_pts()).T
+            line_sparse = douglas_peucker_nd_weighted(line, dist_thresh, weights)
+            line_tk.update_pts(line_sparse)
+            insts.append(line_tk)
+            
+        #     plt.plot(line[:, 0], line[:, 1], color=colors[i], linestyle="-", linewidth=2, alpha=0.5)
+        #     plt.plot(line_sparse[:, 0], line_sparse[:, 1], color=colors[i], linestyle="--", linewidth=1,)
+        #     plt.scatter(line_sparse[:, 0], line_sparse[:, 1], c=colors[i], marker='o')
+            
+        # plt.savefig("sparse.jpg")
+        # plt.close()
+        # import pdb; pdb.set_trace()
+        
+        return insts
     
     def _load_matched_tses(self, 
                            matched_csv_abs_path, 
