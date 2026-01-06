@@ -100,7 +100,7 @@ tasks:
       refine_overlap_thresh: 2
 
       # -------- Sparsification param ----------------
-      sparsificate_thresh: 0.02
+      sparsificate_thresh: 0.01
       sparsificate_weights: [1, 1, 0]
 
       # ------ generate label to single img ------------
