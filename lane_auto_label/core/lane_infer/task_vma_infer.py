@@ -206,14 +206,25 @@ class VMADetectionTask(task.Task):
         
         return unique_lines, ids
     
-    def _remove_outliers_fit_x_2d(self, line, degree=3, k_mad=2):
+    def _remove_outliers_2d(self, line, degree=2, k_mad=2):
         x = line[:, 0]
         y = line[:, 1]
+        
+        var_x = np.var(x)
+        var_y = np.var(y)
 
-        coeffs = np.polyfit(x, y, deg=degree)
-        y_hat = np.polyval(coeffs, x)
+        if var_x >= var_y:
+            # horizontal
+            coeffs = np.polyfit(x, y, deg=degree)
+            y_hat = np.polyval(coeffs, x)
+            resid = np.abs(y - y_hat)
 
-        resid = np.abs(y - y_hat)
+        else:
+            # vertical
+            coeffs = np.polyfit(y, x, deg=degree)
+            x_hat = np.polyval(coeffs, y)
+            resid = np.abs(x - x_hat)
+
         med = np.median(resid)
         mad = np.median(np.abs(resid - med)) + 1e-12
         thr = med + k_mad * 1.4826 * mad
@@ -235,7 +246,7 @@ class VMADetectionTask(task.Task):
             line = line[::-1]
             
         ## remove outlier
-        line, _ = self._remove_outliers_fit_x_2d(
+        line, _ = self._remove_outliers_2d(
             line, k_mad=self.postprocess_outlier_k_mad)
         
         ## interpolate
@@ -474,7 +485,9 @@ if __name__ == "__main__":
     
     pipeline_config_path = "lane_auto_label/config/autolabeler_pipeline_vma.yaml"
     # dataset_dir = "/home/zhurui/nas317_103/data_extraction/0656/0701/data/ramps/manual/TAD_front_lidar_2025-07-01-16-09-00_80_all.bag"
-    dataset_dir = "/home/zhurui/nas316/temp/TAD_front_lidar_2025-07-28-10-23-37_49_all_0.bag"
+    # dataset_dir = "/home/zhurui/nas316/temp/TAD_front_lidar_2025-07-28-10-23-37_49_all_0.bag"
+    # dataset_dir = "/home/zhurui/nas317_69/data_extraction/lane/12w2/to_supplier/TAD_front_lidar_2025-12-15-17-42-53_27_all.bag"
+    dataset_dir = "/home/zhurui/nas317_69/data_extraction/lane/12w2/data/TAD_front_lidar_2025-12-15-17-23-53_8_all.bag"
     
     with open(pipeline_config_path, 'r') as f:
         pipeline_configs = yaml.safe_load(f)

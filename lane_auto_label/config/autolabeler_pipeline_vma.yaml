@@ -23,7 +23,7 @@ tasks:
       vis_proj2img_dir:  "lane_autolabel/vma_infer_vis_proj2img"
 
       postprocess_interp_interval: 0.2 # unit: meter
-      postprocess_outlier_k_mad: 2.5
+      postprocess_outlier_k_mad: 2
 
   # 车道线融合任务
   lane_fusion:
