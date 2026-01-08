@@ -335,7 +335,16 @@ class LaneFusionVMA(LaneFusionBase):
         
         plt.figure(figsize=(16, 12), dpi=300)
         for line, color in zip(lines, colors4plt):
-            plt.plot(line[:, 0], line[:, 1], c=color, alpha=0.5, lw=1)
+            plt.plot(line[:, 0], line[:, 1], c=color, alpha=0.4, lw=1)
+            
+            # draw line points
+            plt.scatter(line[:, 0], line[:, 1], c=color, alpha=0.3, s=1)
+            start, end = line[0], line[-1]
+            plt.scatter(start[0], start[1], c="black", s=2)
+            plt.scatter(end[0], end[1],
+                        facecolors='none', edgecolors='black',
+                        s=8, linewidths=1)
+
         plt.xlabel("x")
         plt.ylabel("y")
         plt.savefig(vis_output_dir+"/autolabel_res_plain.jpg")
